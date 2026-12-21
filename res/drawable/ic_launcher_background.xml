@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Green gradient sampled from the user's supplied icon artwork. -->
+<shape xmlns:android="http://schemas.android.com/apk/res/android"
+    android:shape="rectangle">
+    <gradient
+        android:angle="135"
+        android:startColor="#0BCE1E"
+        android:centerColor="#02751F"
+        android:endColor="#014408" />
+</shape>

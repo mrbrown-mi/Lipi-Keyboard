@@ -1,0 +1,7 @@
+build/
+private/
+*.apk
+*.keystore
+*-password.txt
+__pycache__/
+res/mipmap-*/ic_launcher*.png

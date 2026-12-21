@@ -1,0 +1,36 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- v1.9.1: the 4 Lipi layouts are Android IME subtypes, so the
+     system "Change keyboard" dialog (globe tap / long-press
+     space, like Gboard) lists English, Bengali Phonetic,
+     Avro অভ্র and বাংলা together with Gboard/other keyboards.
+     subtypeId values are stable: Android keeps enabled subtype
+     ids enabled across app updates. imeSubtypeExtraValue maps
+     each subtype back to a Lipi layout (Prefs.SUBTYPE_*). -->
+<input-method xmlns:android="http://schemas.android.com/apk/res/android"
+    android:settingsActivity="com.keyboard.lipi.MainActivity"
+    android:supportsSwitchingToNextInputMethod="true">
+    <subtype android:label="English"
+        android:subtypeId="1"
+        android:imeSubtypeLocale="en_US"
+        android:imeSubtypeMode="keyboard"
+        android:imeSubtypeExtraValue="layout=english,AsciiCapable"
+        android:isAsciiCapable="true"/>
+    <subtype android:label="Bengali Phonetic"
+        android:subtypeId="2"
+        android:imeSubtypeLocale="bn_BD"
+        android:imeSubtypeMode="keyboard"
+        android:imeSubtypeExtraValue="layout=bengali_phonetic,AsciiCapable"
+        android:isAsciiCapable="true"/>
+    <subtype android:label="Avro অভ্র"
+        android:subtypeId="3"
+        android:imeSubtypeLocale="bn_BD"
+        android:imeSubtypeMode="keyboard"
+        android:imeSubtypeExtraValue="layout=avro,AsciiCapable"
+        android:isAsciiCapable="true"/>
+    <subtype android:label="বাংলা"
+        android:subtypeId="4"
+        android:imeSubtypeLocale="bn_BD"
+        android:imeSubtypeMode="keyboard"
+        android:imeSubtypeExtraValue="layout=bangla"
+        android:isAsciiCapable="false"/>
+</input-method>
