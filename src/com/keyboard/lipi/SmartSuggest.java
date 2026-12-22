@@ -661,8 +661,7 @@ public final class SmartSuggest {
 
     // ---------------------------------------------------------------
     // Next-word prediction: personal pairs first (learned on-device),
-    // then Wikipedia bigrams, then a small seed phrase list for
-    // everyday greetings that formal text rarely contains.
+    // then chat seed phrases (v1.1.0 pack), then Wikipedia bigrams that formal text rarely contains.
     // ---------------------------------------------------------------
 
     private static final Map<String, String[]> SEED_NEXT =
@@ -680,6 +679,116 @@ public final class SmartSuggest {
         SEED_NEXT.put("ভালো", new String[]{"আছি", "থেকো", "লাগছে"});
         SEED_NEXT.put("আজকে", new String[]{"কি", "আমি", "খুব"});
         SEED_NEXT.put("কালকে", new String[]{"আসব", "যাব", "দেখা"});
+        // v1.1.0 chat seed pack (hand-written): 91 starting
+        // words / 280 suggestions. Existing seeds above keep
+        // priority; pack words extend them, and all seeds rank
+        // above formal Wikipedia bigrams. Personal pairs win.
+        mergeSeed("ওয়ালাইকুম", new String[]{"আসসালাম"});
+        mergeSeed("শুভ", new String[]{"সকাল", "দুপুর", "বিকাল", "সন্ধ্যা", "রাত্রি", "জন্মদিন"});
+        mergeSeed("ঈদ", new String[]{"মোবারক"});
+        mergeSeed("জন্মদিনের", new String[]{"শুভেচ্ছা"});
+        mergeSeed("অনেক", new String[]{"ধন্যবাদ", "ভালো", "কাজ", "সময়"});
+        mergeSeed("মাফ", new String[]{"করবেন", "করো"});
+        mergeSeed("দুঃখিত", new String[]{"আমি"});
+        mergeSeed("অভিনন্দন", new String[]{"জানাই", "তোমাকে", "আপনাকে"});
+        mergeSeed("আল্লাহ", new String[]{"হাফেজ", "ভরসা", "রহমত"});
+        mergeSeed("ইনশাআল্লাহ", new String[]{"হবে", "দেখা", "আসবো", "যাবো"});
+        mergeSeed("মাশাআল্লাহ", new String[]{"খুব", "সুন্দর"});
+        mergeSeed("আলহামদুলিল্লাহ", new String[]{"ভালো", "আছি"});
+        mergeSeed("সে", new String[]{"কেমন", "কোথায়", "আসবে", "বলেছে"});
+        mergeSeed("তারা", new String[]{"কোথায়", "কেমন", "আসবে"});
+        mergeSeed("এটা", new String[]{"কী", "কি", "কার", "কোথায়"});
+        mergeSeed("ওটা", new String[]{"কী", "কোথায়"});
+        mergeSeed("কখন", new String[]{"আসবে", "আসবেন", "যাবে", "হবে"});
+        mergeSeed("কেন", new String[]{"আসোনি", "এমন", "হলো"});
+        mergeSeed("কার", new String[]{"সাথে", "জন্য", "বাসা"});
+        mergeSeed("কোথায়", new String[]{"আছো", "আছেন", "যাচ্ছো", "যাবেন"});
+        mergeSeed("কী", new String[]{"করছো", "করছেন", "হয়েছে", "খবর"});
+        mergeSeed("কি", new String[]{"করছো", "খবর", "হয়েছে"});
+        mergeSeed("খবর", new String[]{"কি", "কী", "ভালো"});
+        mergeSeed("আমি", new String[]{"ভালো", "আছি", "এখন", "বাসায়", "কাজে", "যাচ্ছি", "আসছি"});
+        mergeSeed("এখন", new String[]{"কোথায়", "কি", "ঘুমাবো", "কাজে", "বাসায়"});
+        mergeSeed("পরে", new String[]{"কথা", "দেখা", "ফোন", "আসবো"});
+        mergeSeed("কথা", new String[]{"হবে", "বলো", "শোনো"});
+        mergeSeed("ফোন", new String[]{"দাও", "দিন", "করো", "দিচ্ছি"});
+        mergeSeed("কল", new String[]{"দাও", "দিচ্ছি", "ধরো"});
+        mergeSeed("মেসেজ", new String[]{"দাও", "দিয়েছি", "পেয়েছো"});
+        mergeSeed("ছবি", new String[]{"পাঠাও", "পাঠিয়েছি", "সুন্দর"});
+        mergeSeed("অপেক্ষা", new String[]{"করো", "করুন", "করছি"});
+        mergeSeed("তাড়াতাড়ি", new String[]{"আসো", "আসুন", "করো"});
+        mergeSeed("সাবধানে", new String[]{"যেও", "যাবেন", "থেকো"});
+        mergeSeed("ভালো", new String[]{"আছি", "আছো", "থেকো", "লাগছে", "হয়েছে"});
+        mergeSeed("নিজের", new String[]{"যত্ন", "খেয়াল"});
+        mergeSeed("যত্ন", new String[]{"নিও", "নিবেন"});
+        mergeSeed("খেয়েছো", new String[]{"কি", "তুমি"});
+        mergeSeed("খেয়েছেন", new String[]{"কি", "আপনি"});
+        mergeSeed("খাবার", new String[]{"খেয়েছি", "খাবো", "রেডি"});
+        mergeSeed("ঘুম", new String[]{"থেকে", "পাচ্ছে", "আসছে", "হয়নি"});
+        mergeSeed("ঘুমাতে", new String[]{"যাচ্ছি", "যাবো"});
+        mergeSeed("উঠেছি", new String[]{"সকালে", "এখনই"});
+        mergeSeed("বাসায়", new String[]{"আছি", "যাচ্ছি", "পৌঁছেছি", "সবাই"});
+        mergeSeed("বাড়িতে", new String[]{"সবাই", "আছি", "যাবো"});
+        mergeSeed("সবাই", new String[]{"ভালো", "কেমন", "আছে"});
+        mergeSeed("মা", new String[]{"কেমন", "ভালো", "আছেন", "বলেছেন"});
+        mergeSeed("বাবা", new String[]{"কেমন", "ভালো", "আছেন", "বলেছেন"});
+        mergeSeed("ভাই", new String[]{"কেমন", "কোথায়", "আসবে"});
+        mergeSeed("বোন", new String[]{"কেমন", "কোথায়"});
+        mergeSeed("বন্ধু", new String[]{"কেমন", "কোথায়", "আমার"});
+        mergeSeed("কাজ", new String[]{"শেষ", "শুরু", "আছে", "করছি"});
+        mergeSeed("কাজে", new String[]{"আছি", "যাচ্ছি", "ব্যস্ত"});
+        mergeSeed("ডিউটি", new String[]{"শেষ", "শুরু", "আছে"});
+        mergeSeed("অফিসে", new String[]{"আছি", "যাচ্ছি"});
+        mergeSeed("বেতন", new String[]{"পেয়েছি", "হয়েছে", "পাবো"});
+        mergeSeed("টাকা", new String[]{"পাঠিয়েছি", "পাঠাবো", "লাগবে", "পেয়েছো"});
+        mergeSeed("ব্যাংকে", new String[]{"গিয়েছিলাম", "যাবো", "পাঠিয়েছি"});
+        mergeSeed("ছুটি", new String[]{"পেয়েছি", "পাবো", "শেষ"});
+        mergeSeed("দেশে", new String[]{"যাবো", "যাব", "আসবো", "সবাই"});
+        mergeSeed("যাবো", new String[]{"বাসায়", "দেশে", "কালকে", "ইনশাআল্লাহ"});
+        mergeSeed("যাব", new String[]{"বাসায়", "দেশে", "কালকে"});
+        mergeSeed("আসবো", new String[]{"কালকে", "বাসায়", "ইনশাআল্লাহ"});
+        mergeSeed("আসব", new String[]{"কালকে", "বাসায়"});
+        mergeSeed("বিমানের", new String[]{"টিকিট"});
+        mergeSeed("টিকিট", new String[]{"কেটেছি", "পেয়েছি", "কাটবো"});
+        mergeSeed("সৌদি", new String[]{"আরবে", "আরব", "আছি"});
+        mergeSeed("রিয়াদে", new String[]{"আছি", "থাকি"});
+        mergeSeed("দাম্মামে", new String[]{"আছি"});
+        mergeSeed("বাংলাদেশে", new String[]{"যাবো", "বাড়ি", "সবাই"});
+        mergeSeed("ঢাকায়", new String[]{"আছি", "যাবো", "পৌঁছেছি"});
+        mergeSeed("আজ", new String[]{"খুব", "কি", "বৃষ্টি", "গরম"});
+        mergeSeed("আজকে", new String[]{"কি", "আমি", "খুব", "বৃষ্টি", "গরম"});
+        mergeSeed("কাল", new String[]{"সকালে", "দেখা", "আসবো"});
+        mergeSeed("কালকে", new String[]{"আসবো", "যাবো", "দেখা", "সকালে"});
+        mergeSeed("আগামীকাল", new String[]{"দেখা", "আসবো", "যাবো"});
+        mergeSeed("সকালে", new String[]{"উঠেছি", "কাজ", "দেখা"});
+        mergeSeed("রাতে", new String[]{"কথা", "ঘুমাবো", "খাবো"});
+        mergeSeed("খুব", new String[]{"ভালো", "গরম", "ক্লান্ত", "ব্যস্ত", "সুন্দর"});
+        mergeSeed("মন", new String[]{"খারাপ", "ভালো", "চায়"});
+        mergeSeed("শরীর", new String[]{"খারাপ", "ভালো", "কেমন"});
+        mergeSeed("ক্লান্ত", new String[]{"লাগছে", "আমি", "খুব"});
+        mergeSeed("ক্ষুধা", new String[]{"লেগেছে", "পেয়েছে"});
+        mergeSeed("ব্যস্ত", new String[]{"আছি", "ছিলাম", "আজকে"});
+        mergeSeed("গরম", new String[]{"পড়েছে", "লাগছে", "খুব"});
+        mergeSeed("বৃষ্টি", new String[]{"হচ্ছে", "হয়েছে", "পড়ছে"});
+        mergeSeed("সুন্দর", new String[]{"লাগছে", "হয়েছে", "ছবি"});
+        mergeSeed("দেখা", new String[]{"হবে", "করবো", "হয়েছে"});
+        mergeSeed("হবে", new String[]{"ইনশাআল্লাহ", "কালকে", "পরে"});
+        mergeSeed("ঠিক", new String[]{"আছে", "আছি", "হয়ে"});
+        mergeSeed("আছে", new String[]{"কি", "নাকি", "ভালো"});
+    }
+
+    private static void mergeSeed(String prev, String[] next) {
+        java.util.LinkedHashSet<String> merged =
+            new java.util.LinkedHashSet<String>();
+        String[] old = SEED_NEXT.get(prev);
+        if (old != null) for (String s : old) merged.add(s);
+        for (String s : next) merged.add(s);
+        SEED_NEXT.put(prev, merged.toArray(new String[merged.size()]));
+    }
+    public static int seedNextWordCount() { return SEED_NEXT.size(); }
+    public static int seedNextSuggestionCount() {
+        int n = 0;
+        for (String[] v : SEED_NEXT.values()) n += v.length;
+        return n;
     }
 
     public List<String> nextWords(String prev,

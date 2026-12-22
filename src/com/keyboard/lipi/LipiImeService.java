@@ -51,6 +51,7 @@ public class LipiImeService extends InputMethodService {
     private static final int PANEL_EDIT = 5;
     private static final int PANEL_LAYOUTS = 6;
     private static final int PANEL_SYMBOLS = 7;
+    private static final int PANEL_TOOLBOX = 8;
 
     private Prefs prefs;
     private Themes.Theme theme;
@@ -69,6 +70,8 @@ public class LipiImeService extends InputMethodService {
     private boolean privateField = false;
     private boolean noSuggestionsField = false;
     private int editorAction = 0;
+    private int editorImeOptions = 0;
+    private String editorActionLabel = null;
     private boolean multiline = false;
     private int emojiCategory = 1;
     private int symbolsPage = 0; // v1.9.2 two-page symbols
@@ -150,6 +153,14 @@ public class LipiImeService extends InputMethodService {
     private String lastTwoChars = "";
     private boolean lastCharKnown = false;
     private View alternatesPopup = null;
+    private final List<TextView> alternatesViews = new ArrayList<TextView>();
+    private int alternatesSelected = -1;
+    // v1.1.1 popup-above-key geometry (ROOT coordinates; the
+    // popup is an overlay inside root, never a PopupWindow):
+    // slide-to-select maps the finger to the visual grid cell.
+    private boolean alternatesCommitReady = false;
+    private int altPopupX, altPopupY, altKeyX, altKeyY;
+    private int altCols, altCellW, altCellH, altPad;
 
     // Key-press popup bubble (Gboard-style), created once per rebuild.
     private TextView keyPopup;
@@ -231,7 +242,10 @@ public class LipiImeService extends InputMethodService {
         clipboard = (ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
         clipListener = new ClipboardManager.OnPrimaryClipChangedListener() {
             @Override public void onPrimaryClipChanged() {
-                // Session-only clipboard history: memory only, never saved.
+                // Unpinned history: session-only, memory only.
+                // Never capture while a password/private field
+                // is focused. Pinned clips are explicit (panel).
+                if (privateField) return;
                 String text = currentClipText();
                 if (text != null && !text.isEmpty() && !sessionClips.contains(text)) {
                     sessionClips.add(0, text);
@@ -293,6 +307,10 @@ public class LipiImeService extends InputMethodService {
     @Override
     public View onCreateInputView() {
         root = new FrameLayout(this);
+        // Alternates popup overlay sits above the top row over
+        // the toolbar strip; never clip it to a child bounds.
+        root.setClipChildren(false);
+        root.setClipToPadding(false);
         // v1.3: keep the keyboard above the gesture/navigation area.
         // v1.2 sat too low and the gesture bar overlapped the space bar.
         root.setOnApplyWindowInsetsListener(new View.OnApplyWindowInsetsListener() {
@@ -341,6 +359,9 @@ public class LipiImeService extends InputMethodService {
         selectMode = false;
         detectFieldType(info);
         editorAction = info.imeOptions & EditorInfo.IME_MASK_ACTION;
+        editorImeOptions = info.imeOptions;
+        editorActionLabel = info.actionLabel == null ? null
+            : info.actionLabel.toString();
         multiline = (info.inputType & InputType.TYPE_TEXT_FLAG_MULTI_LINE) != 0;
         maybeAutoCap();
         if (root != null) rebuild();
@@ -563,6 +584,12 @@ public class LipiImeService extends InputMethodService {
                 ? Character.toUpperCase(c) : c);
             TextView tv = letterViews.get(i);
             if (!label.contentEquals(tv.getText())) tv.setText(label);
+            // v1.1.1: English long-press variants follow shift
+            // (À when shifted). Top-row keys keep their number.
+            if (layout == Prefs.LAYOUT_ENGLISH && k.longDigit == null) {
+                k.alternates = EnglishAlternates.forLetter(
+                    c, shiftState > 0);
+            }
         }
         if (shiftView != null) {
             int bg = shiftState > 0 ? theme.accent : theme.specialBg;
@@ -584,8 +611,8 @@ public class LipiImeService extends InputMethodService {
         shiftDef = null;
         loadSettings();
         theme = Themes.resolve(prefs.theme(), systemDark());
+        dismissAlternates();
         root.removeAllViews();
-        alternatesPopup = null;
         handler.removeCallbacks(toolbarUpdateRunnable);
         toolbarUpdateScheduled = false;
         suggestionChips.clear();
@@ -615,6 +642,7 @@ public class LipiImeService extends InputMethodService {
             case PANEL_EDIT: content = buildEditPanel(); break;
             case PANEL_LAYOUTS: content = buildLayoutPanel(); break;
             case PANEL_SYMBOLS: content = buildSymbolsPanel(); break;
+            case PANEL_TOOLBOX: content = buildToolboxPanel(); break;
             default: content = buildKeyboard(); break;
         }
         main.addView(content, new LinearLayout.LayoutParams(
@@ -747,6 +775,23 @@ public class LipiImeService extends InputMethodService {
             if (toolbarMode != 1) {
                 toolbar.removeAllViews();
                 suggestionChips.clear();
+                // v1.1.0: 4-square window beside the suggestion
+                // box opens the toolbox while typing.
+                ImageView grid = new ImageView(this);
+                grid.setImageResource(R.drawable.ic_grid);
+                grid.setScaleType(ImageView.ScaleType.CENTER);
+                grid.setImageTintList(ColorStateList.valueOf(
+                    Themes.toolboxTint(theme)));
+                grid.setContentDescription("Toolbox");
+                grid.setOnClickListener(new View.OnClickListener() {
+                    @Override public void onClick(View v) {
+                        feedback(v);
+                        panel = PANEL_TOOLBOX;
+                        rebuild();
+                    }
+                });
+                toolbar.addView(grid, new LinearLayout.LayoutParams(
+                    dp(46), dp(44)));
                 // 3 Bengali candidates + roman keep-option (v1.4;
                 // v1.3 roman replaced the 3rd Bengali candidate).
                 for (int i = 0; i < 4; i++) {
@@ -802,29 +847,22 @@ public class LipiImeService extends InputMethodService {
             toolbar.removeAllViews();
             // Full Gboard-style toolbar, monochrome theme-tinted
             // icons (v1.9.2). Lipi tools only — no translate
-            // (offline). Order unchanged: emoji, clipboard,
-            // theme, voice, edit, settings.
+            // (offline), no voice typing (v1.1.1: removed
+            // completely; Lipi has no native voice typing).
+            // Five tools share the row evenly: emoji, clipboard,
+            // theme, edit, settings.
             int[][] tools = {
                 {R.drawable.ic_tool_emoji, PANEL_EMOJI},
                 {R.drawable.ic_tool_clipboard, PANEL_CLIPBOARD},
                 {R.drawable.ic_tool_theme, PANEL_THEMES},
-                {R.drawable.ic_tool_voice, -1},
                 {R.drawable.ic_tool_edit, PANEL_EDIT},
                 {R.drawable.ic_tool_settings, PANEL_SETTINGS},
             };
             String[] toolNames = {"Emoji", "Clipboard", "Themes",
-                "Voice typing", "Text editing", "Settings"};
+                "Text editing", "Settings"};
             for (int i = 0; i < tools.length; i++) {
-                final int target = tools[i][1];
                 ImageView btn = toolbarButton(tools[i][0],
-                    toolNames[i], target);
-                if (target == -1) {
-                    btn.setOnClickListener(new View.OnClickListener() {
-                        @Override public void onClick(View v) {
-                            feedback(v); startVoiceTyping();
-                        }
-                    });
-                }
+                    toolNames[i], tools[i][1]);
                 toolbar.addView(btn, new LinearLayout.LayoutParams(0, dp(44), 1f));
             }
             toolbarMode = 0;
@@ -1130,6 +1168,8 @@ public class LipiImeService extends InputMethodService {
             private float downX;
             private float downY;
             private int swipeSteps;
+            private boolean alternatesFired;
+            private String[] touchAlternates;
 
             @Override public boolean onTouch(View v, MotionEvent e) {
                 int masked = e.getActionMasked();
@@ -1145,6 +1185,11 @@ public class LipiImeService extends InputMethodService {
                             downX = e.getX(e.getActionIndex());
                             downY = e.getY(e.getActionIndex());
                             swipeSteps = 0;
+                            // Snapshot now: a one-shot shift is
+                            // consumed by this letter, and the
+                            // label refresh would otherwise swap
+                            // À variants back to à mid-hold.
+                            touchAlternates = k.alternates;
                         }
                         dismissAlternates();
                         if (!waitForUp) {
@@ -1180,13 +1225,16 @@ public class LipiImeService extends InputMethodService {
                             };
                             handler.postDelayed(longPress, 350);
                         } else if (firstPointer
-                                && k.alternates != null
-                                && k.alternates.length > 0) {
+                                && touchAlternates != null
+                                && touchAlternates.length > 0) {
+                            final View keyView = v;
+                            final String[] alts = touchAlternates;
                             longPress = new Runnable() {
                                 @Override public void run() {
                                     touch.markLongFired();
+                                    alternatesFired = true;
                                     hideKeyPopup();
-                                    showAlternates(k);
+                                    showAlternates(k, keyView, alts);
                                 }
                             };
                             handler.postDelayed(longPress, 400);
@@ -1240,6 +1288,30 @@ public class LipiImeService extends InputMethodService {
                                     longPress = null;
                                 }
                             }
+                        } else if (alternatesFired
+                                && alternatesPopup != null
+                                && touchAlternates != null) {
+                            // Slide to choose (v1.1.0, geometry
+                            // v1.1.1): the finger's root position
+                            // picks the visual grid cell above the
+                            // key; release types it. Sliding along
+                            // the key row picks the bottom row,
+                            // sliding up picks rows above. No slide
+                            // = popup stays for a tap, as before.
+                            int idx = e.findPointerIndex(pointerId);
+                            if (idx >= 0) {
+                                float dx = e.getX(idx) - downX;
+                                float dy = e.getY(idx) - downY;
+                                if (Math.hypot(dx, dy) > dp(10)) {
+                                    int sel = PopupGeometry.indexAt(
+                                        altKeyX + (int) e.getX(idx),
+                                        altKeyY + (int) e.getY(idx),
+                                        altPopupX, altPopupY,
+                                        touchAlternates.length, altCols,
+                                        altCellW, altCellH, altPad);
+                                    highlightAlternate(sel, true);
+                                }
+                            }
                         } else if (longPress != null) {
                             // Sliding off the key cancels alternates,
                             // so a slow drag never pops a menu that
@@ -1271,6 +1343,20 @@ public class LipiImeService extends InputMethodService {
                                 repeat = null;
                             }
                         }
+                        // Slide-select release types the chosen
+                        // alternate exactly once.
+                        if (alternatesFired
+                                && alternatesCommitReady
+                                && alternatesSelected >= 0
+                                && touchAlternates != null
+                                && alternatesSelected
+                                    < touchAlternates.length) {
+                            String alt =
+                                touchAlternates[alternatesSelected];
+                            dismissAlternates();
+                            onAlternate(k, alt);
+                        }
+                        alternatesFired = false;
                         // Only space (swipe cursor) and globe act on
                         // lift; everything else fired on touch down.
                         if (decision == KeyTouchLogic.RELEASE_ACT) {
@@ -1297,56 +1383,144 @@ public class LipiImeService extends InputMethodService {
     }
 
     private void dismissAlternates() {
-        if (alternatesPopup != null && root != null) {
+        if (alternatesPopup != null && alternatesPopup.getParent() == root) {
             root.removeView(alternatesPopup);
         }
         alternatesPopup = null;
+        alternatesViews.clear();
+        alternatesSelected = -1;
+        alternatesCommitReady = false;
     }
 
-    private void showAlternates(final KeyDef k) {
-        dismissAlternates();
-        final LinearLayout popup = new LinearLayout(this);
-        popup.setOrientation(LinearLayout.HORIZONTAL);
-        popup.setBackground(rounded(theme.panelBg, 14));
-        popup.setPadding(dp(6), dp(6), dp(6), dp(6));
-        popup.setElevation(dp(6));
-        for (final String alt : k.alternates) {
-            TextView tv = new TextView(this);
-            tv.setText(alt);
-            tv.setTextSize(19);
-            tv.setGravity(Gravity.CENTER);
-            tv.setTextColor(theme.keyText);
-            tv.setBackground(rounded(theme.keyBg, 8));
-            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(dp(46), dp(50));
-            lp.setMargins(dp(2), dp(2), dp(2), dp(2));
-            tv.setLayoutParams(lp);
-            tv.setOnClickListener(new View.OnClickListener() {
-                @Override public void onClick(View v) {
-                    feedback(v);
-                    dismissAlternates();
-                    onAlternate(k, alt);
-                }
-            });
-            popup.addView(tv);
+    /** Highlight the alternate under the sliding finger.
+     *  ready=false is the default highlight only (first
+     *  alternate, like Gboard's à): releasing without sliding
+     *  leaves the popup up for a tap instead of typing it. */
+    private void highlightAlternate(int index, boolean ready) {
+        alternatesSelected = index;
+        alternatesCommitReady = ready;
+        for (int i = 0; i < alternatesViews.size(); i++) {
+            TextView tv = alternatesViews.get(i);
+            boolean sel = i == index;
+            tv.setBackground(rounded(sel ? theme.accent : theme.keyBg, 8));
+            tv.setTextColor(sel ? theme.accentText : theme.keyText);
         }
-        FrameLayout.LayoutParams flp = new FrameLayout.LayoutParams(
-            ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        flp.gravity = Gravity.CENTER_HORIZONTAL | Gravity.BOTTOM;
-        flp.bottomMargin = dp(120);
-        // v1.9.1 missed letters: the popup CONTAINER must not
-        // be clickable — it sat over the keys and ate the next
-        // tap (only dismissing itself, letter missed). Only
-        // the alternate buttons consume touches; taps elsewhere
-        // fall through to the key underneath, whose touch-down
-        // dismisses the menu and types.
+    }
+
+    /** Long-press alternates popup ABOVE the pressed key
+     *  (v1.1.1). Rendered as an overlay INSIDE the keyboard
+     *  root (FrameLayout margins in root coordinates), so
+     *  its bottom edge is always above the key top and it
+     *  can never flip below over the spacebar. The earlier
+     *  PopupWindow version passed screen Y to
+     *  showAtLocation(), whose offsets are IME-window
+     *  relative; Android clamped it to the keyboard bottom
+     *  (user screenshots: J/+/\u09a5/&/# popup below the key).
+     *  Top-row keys (only the toolbar strip above them) get
+     *  ONE full-height row of alternates distributed across
+     *  the width: the old 2-row grid was squeezed into the
+     *  strip and fractions clipped half-height (user
+     *  screenshot: long-press 1). Other rows keep the grid,
+     *  primary alternates on the bottom row nearest the
+     *  finger. */
+    private void showAlternates(final KeyDef k, View keyView,
+            final String[] alts) {
+        dismissAlternates();
+        if (root == null) return;
+        int count = alts.length;
+
+        // Key bounds in ROOT coordinates (same space the
+        // overlay is laid out and drawn in).
+        int[] keyLoc = new int[2];
+        int[] rootLoc = new int[2];
+        keyView.getLocationInWindow(keyLoc);
+        root.getLocationInWindow(rootLoc);
+        altKeyX = keyLoc[0] - rootLoc[0];
+        altKeyY = keyLoc[1] - rootLoc[1];
+        boolean topRow = PopupGeometry.isTopRow(altKeyY, dp(46));
+        altCols = PopupGeometry.columnsFor(count, altKeyY, dp(46));
+        int rows = PopupGeometry.rows(count, altCols);
+        int cellDp = count > 6 ? 44 : 46;
+        // Crowded top row: ask for wide cells so fitInRoot
+        // distributes the single row across the full width.
+        int cellW = (topRow && count >= 7) ? dp(72) : dp(cellDp + 4);
+        altPad = topRow ? dp(3) : dp(6);
+        int[] fit = PopupGeometry.fitInRoot(
+            altKeyX + keyView.getWidth() / 2, altKeyY,
+            count, altCols, cellW, dp(54), altPad,
+            root.getWidth(), dp(4), topRow ? dp(2) : dp(4));
+        altPopupX = fit[0];
+        altPopupY = fit[1];
+        int popupW = fit[2];
+        int popupH = fit[3];
+        altCellW = fit[4];
+        altCellH = fit[5];
+
+        LinearLayout popup = new LinearLayout(this);
+        popup.setOrientation(LinearLayout.VERTICAL);
+        popup.setBackground(rounded(theme.panelBg, 14));
+        popup.setPadding(altPad, altPad, altPad, altPad);
+        popup.setElevation(dp(6));
+        popup.setClipChildren(false);
+        popup.setClipToPadding(false);
+        // Only the alternate cells consume touches; the
+        // container must not eat a tap meant for a key
+        // (v1.9.1 missed-letter audit). A tap on another key
+        // reaches that key, whose touch-down dismisses this
+        // popup and types (no missed letter).
         popup.setClickable(false);
         popup.setFocusable(false);
+        TextView[] cells = new TextView[count];
+        for (int r = 0; r < rows; r++) {
+            LinearLayout rowView = new LinearLayout(this);
+            rowView.setOrientation(LinearLayout.HORIZONTAL);
+            rowView.setClipChildren(false);
+            rowView.setClipToPadding(false);
+            int chunk = rows - 1 - r;
+            int chunkSize = Math.min(altCols, count - chunk * altCols);
+            for (int c = 0; c < chunkSize; c++) {
+                final int index = chunk * altCols + c;
+                final String alt = alts[index];
+                TextView tv = new TextView(this);
+                cells[index] = tv;
+                tv.setText(alt);
+                tv.setTextSize(altCellH >= dp(32) ? 19 : 16);
+                tv.setSingleLine(true);
+                tv.setGravity(Gravity.CENTER);
+                tv.setTextColor(theme.keyText);
+                tv.setBackground(rounded(theme.keyBg, 8));
+                LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                    Math.max(1, altCellW - dp(4)),
+                    Math.max(1, altCellH - dp(4)));
+                lp.setMargins(dp(2), dp(2), dp(2), dp(2));
+                tv.setLayoutParams(lp);
+                tv.setOnClickListener(new View.OnClickListener() {
+                    @Override public void onClick(View v) {
+                        feedback(v);
+                        dismissAlternates();
+                        onAlternate(k, alt);
+                    }
+                });
+                rowView.addView(tv);
+            }
+            popup.addView(rowView);
+        }
+        alternatesViews.clear();
+        for (TextView tv : cells) alternatesViews.add(tv);
         alternatesPopup = popup;
+
+        FrameLayout.LayoutParams flp = new FrameLayout.LayoutParams(
+            popupW, popupH);
+        flp.gravity = Gravity.TOP | Gravity.LEFT;
+        flp.leftMargin = altPopupX;
+        flp.topMargin = altPopupY;
         root.addView(popup, flp);
+        highlightAlternate(0, false);
         // Never let a forgotten alternates menu eat later taps.
+        final View shown = popup;
         handler.postDelayed(new Runnable() {
             @Override public void run() {
-                if (alternatesPopup == popup) dismissAlternates();
+                if (alternatesPopup == shown) dismissAlternates();
             }
         }, 3500);
     }
@@ -1354,7 +1528,16 @@ public class LipiImeService extends InputMethodService {
     private void onAlternate(KeyDef k, String alt) {
         // The base character already committed on touch down (v1.2 speed),
         // so a long-press alternate replaces it instead of appending.
-        if (Prefs.isBanglaDirect(layout)) {
+        if (k.action.equals("direct")) {
+            // Number/symbol key: replace the base symbol.
+            InputConnection ic = getCurrentInputConnection();
+            if (ic != null && k.value != null && !k.value.isEmpty()) {
+                ic.deleteSurroundingText(k.value.length(), 0);
+                noteEdit(k.value.length(), "");
+            }
+            commitDirect(alt);
+            banglaWord.setLength(0);
+        } else if (Prefs.isBanglaDirect(layout)) {
             InputConnection ic = getCurrentInputConnection();
             if (ic != null && lastBanglaCommitLength > 0) {
                 ic.deleteSurroundingText(lastBanglaCommitLength, 0);
@@ -1369,6 +1552,25 @@ public class LipiImeService extends InputMethodService {
                 noteEdit(1, "");
             }
             commitDirect(alt);
+        } else if (k.action.equals("letter")
+                && layout == Prefs.LAYOUT_ENGLISH
+                && !noSuggestionsField) {
+            // v1.1.1 styled letter (à, ñ, ß...): replace the
+            // base letter inside the composing word, so the
+            // word continues (fà + ...), the strip keeps the
+            // typed form, and nothing extra is learned: space
+            // commits the typed word as-is. Guard: only if the
+            // base letter is still the word's last letter.
+            String roman = composer.roman();
+            if (roman.isEmpty()
+                    || Character.toLowerCase(
+                        roman.charAt(roman.length() - 1))
+                        != Character.toLowerCase(k.value.charAt(0))) {
+                return;
+            }
+            composer.backspace(displayFn(), sink());
+            composer.type(alt, displayFn(), sink());
+            scheduleToolbarUpdate();
         } else if (k.action.equals("letter")
                 && layout == Prefs.LAYOUT_ENGLISH && noSuggestionsField) {
             InputConnection ic = getCurrentInputConnection();
@@ -1477,11 +1679,18 @@ public class LipiImeService extends InputMethodService {
         List<KeyDef> keys = new ArrayList<KeyDef>();
         if (Prefs.symbolsUseBengali(layout)) {
             for (String d : new String[]{"১","২","৩","৪","৫","৬","৭","৮","৯","০"}) {
-                keys.add(new KeyDef(d, "direct", d, 1f, STYLE_NORMAL));
+                KeyDef k = new KeyDef(d, "direct", d, 1f, STYLE_NORMAL);
+                String[] alts = SymbolAlternates.forSymbol(d);
+                if (alts != null) k.alt(alts);
+                keys.add(k);
             }
         } else {
             for (char c : "1234567890".toCharArray()) {
-                keys.add(new KeyDef(String.valueOf(c), "direct", String.valueOf(c), 1f, STYLE_NORMAL));
+                KeyDef k = new KeyDef(String.valueOf(c), "direct",
+                    String.valueOf(c), 1f, STYLE_NORMAL);
+                String[] alts = SymbolAlternates.forSymbol(k.value);
+                if (alts != null) k.alt(alts);
+                keys.add(k);
             }
         }
         LinearLayout row = keyRow(keys);
@@ -1529,17 +1738,12 @@ public class LipiImeService extends InputMethodService {
                 default: break;
             }
         } else if (layout == Prefs.LAYOUT_ENGLISH) {
-            switch (c) {
-                case 'a': k.alt("à", "á", "â", "ä", "æ"); break;
-                case 'e': k.alt("è", "é", "ê", "ë"); break;
-                case 'i': k.alt("ì", "í", "î", "ï"); break;
-                case 'o': k.alt("ò", "ó", "ô", "ö", "œ"); break;
-                case 'u': k.alt("ù", "ú", "û", "ü"); break;
-                case 'n': k.alt("ñ"); break;
-                case 'c': k.alt("ç"); break;
-                case 's': k.alt("ß"); break;
-                default: break;
-            }
+            // v1.1.1 styled letters (a -> à á â ä æ ã å ā).
+            // Top-row letters return null here and keep their
+            // long-press number (letterRow sets the digit).
+            String[] alts = EnglishAlternates.forLetter(
+                c, shiftState > 0);
+            if (alts != null) k.alt(alts);
         }
         return k;
     }
@@ -1559,6 +1763,21 @@ public class LipiImeService extends InputMethodService {
         return k;
     }
 
+    /** Enter key whose icon matches the editor action:
+     *  search / send / done / next, else return arrow. */
+    private KeyDef enterKey(float weight) {
+        int action = EnterLogic.decide(editorAction,
+            editorImeOptions, multiline, editorActionLabel);
+        int icon = R.drawable.ic_enter;
+        if (action == EnterLogic.SEARCH) icon = R.drawable.ic_search;
+        else if (action == EnterLogic.SEND) icon = R.drawable.ic_send;
+        else if (action == EnterLogic.DONE) icon = R.drawable.ic_done;
+        else if (action == EnterLogic.NEXT
+                || action == EnterLogic.GO) icon = R.drawable.ic_next;
+        return new KeyDef("\u21B5", "enter", null, weight,
+            STYLE_ACCENT).icon(icon);
+    }
+
     private LinearLayout bottomRow() {
         List<KeyDef> keys = new ArrayList<KeyDef>();
         if (layout == Prefs.LAYOUT_BANGLA) {
@@ -1573,8 +1792,7 @@ public class LipiImeService extends InputMethodService {
                 "space", null, 3.4f, STYLE_SPACE));
             keys.add(new KeyDef("।", "punct", "।", 0.8f, STYLE_NORMAL)
                 .alt(".", "?", "!"));
-            keys.add(new KeyDef("\u21B5", "enter", null, 1.35f, STYLE_ACCENT)
-                .icon(R.drawable.ic_enter));
+            keys.add(enterKey(1.35f));
             return keyRow(keys);
         }
         keys.add(new KeyDef(Prefs.symbolsKeyLabel(layout),
@@ -1587,7 +1805,7 @@ public class LipiImeService extends InputMethodService {
         } else {
             keys.add(new KeyDef(".", "punct", ".", 0.85f, STYLE_NORMAL).alt("?", "!"));
         }
-        keys.add(new KeyDef("\u21B5", "enter", null, 1.35f, STYLE_ACCENT).icon(R.drawable.ic_enter));
+        keys.add(enterKey(1.35f));
         return keyRow(keys);
     }
 
@@ -1615,7 +1833,11 @@ public class LipiImeService extends InputMethodService {
             for (String sym : r.split(" ")) {
                 String value = sym;
                 if (sym.startsWith("\u25CC")) value = sym.substring(1);
-                keys.add(new KeyDef(sym, "direct", value, 1f, STYLE_NORMAL));
+                KeyDef k = new KeyDef(sym, "direct", value, 1f,
+                    STYLE_NORMAL);
+                String[] alts = SymbolAlternates.forSymbol(value);
+                if (alts != null) k.alt(alts);
+                keys.add(k);
             }
             kb.addView(keyRow(keys, rowH));
         }
@@ -1626,7 +1848,7 @@ public class LipiImeService extends InputMethodService {
         bottom.add(new KeyDef("\uD83C\uDF10", "globe", null, 0.9f, STYLE_SPECIAL));
         bottom.add(new KeyDef(Prefs.LAYOUT_SPACE_LABELS[layout], "space", null, 3.6f, STYLE_SPACE));
         bottom.add(new KeyDef("\u232B", "back", null, 1.1f, STYLE_SPECIAL).icon(R.drawable.ic_backspace));
-        bottom.add(new KeyDef("\u21B5", "enter", null, 1.35f, STYLE_ACCENT).icon(R.drawable.ic_enter));
+        bottom.add(enterKey(1.35f));
         kb.addView(keyRow(bottom));
         return kb;
     }
@@ -1729,34 +1951,162 @@ public class LipiImeService extends InputMethodService {
         LinearLayout panelView = new LinearLayout(this);
         panelView.setOrientation(LinearLayout.VERTICAL);
         panelView.addView(panelHeader("Themes · থিম"));
-        for (int i = 0; i < Themes.NAMES.length; i++) {
-            final int target = i;
-            LinearLayout item = new LinearLayout(this);
-            item.setOrientation(LinearLayout.HORIZONTAL);
-            item.setGravity(Gravity.CENTER_VERTICAL);
-            item.setPadding(dp(12), dp(9), dp(12), dp(9));
-            if (i == prefs.theme()) item.setBackground(rounded(theme.specialBg, 14));
-            TextView swatch = new TextView(this);
-            swatch.setBackground(swatchDrawable(Themes.swatch(i), 20));
-            LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(dp(38), dp(38));
-            slp.rightMargin = dp(12);
-            item.addView(swatch, slp);
-            TextView name = new TextView(this);
-            name.setText(Themes.NAMES[i] + (i == prefs.theme() ? "  ✓" : ""));
-            name.setTextSize(16);
-            name.setTextColor(theme.panelText);
-            item.addView(name);
-            item.setOnClickListener(new View.OnClickListener() {
-                @Override public void onClick(View v) {
-                    feedback(v);
-                    prefs.setTheme(target);
-                    rebuild();
+        // v1.1.0: theme cards in a 3-column grid like the
+        // reference, scrollable, Deep Green Premium first.
+        ScrollView scroll = new ScrollView(this);
+        LinearLayout grid = new LinearLayout(this);
+        grid.setOrientation(LinearLayout.VERTICAL);
+        grid.setPadding(dp(6), dp(2), dp(6), dp(6));
+        for (int rowStart = 0; rowStart < Themes.NAMES.length;
+                rowStart += 3) {
+            LinearLayout row = new LinearLayout(this);
+            row.setOrientation(LinearLayout.HORIZONTAL);
+            for (int i = rowStart;
+                    i < Math.min(rowStart + 3, Themes.NAMES.length); i++) {
+                final int target = i;
+                LinearLayout card = new LinearLayout(this);
+                card.setOrientation(LinearLayout.VERTICAL);
+                card.setGravity(Gravity.CENTER);
+                card.setPadding(dp(6), dp(8), dp(6), dp(8));
+                if (i == prefs.theme()) {
+                    card.setBackground(rounded(theme.specialBg, 14));
                 }
-            });
-            LinearLayout.LayoutParams ilp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-            ilp.setMargins(dp(6), dp(2), dp(6), dp(2));
-            panelView.addView(item, ilp);
+                TextView swatch = new TextView(this);
+                swatch.setText(i == prefs.theme() ? "\u2713" : "");
+                swatch.setGravity(Gravity.CENTER);
+                swatch.setTextSize(20);
+                swatch.setTextColor(Themes.swatchCheck(i));
+                swatch.setBackground(swatchDrawable(Themes.swatch(i), 16));
+                card.addView(swatch, new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, dp(52)));
+                TextView name = new TextView(this);
+                name.setText(Themes.NAMES[i]);
+                name.setTextSize(12);
+                name.setGravity(Gravity.CENTER);
+                name.setSingleLine(true);
+                name.setEllipsize(TextUtils.TruncateAt.END);
+                name.setTextColor(theme.panelText);
+                name.setPadding(0, dp(5), 0, 0);
+                card.addView(name);
+                card.setOnClickListener(new View.OnClickListener() {
+                    @Override public void onClick(View v) {
+                        feedback(v);
+                        prefs.setTheme(target);
+                        rebuild();
+                    }
+                });
+                LinearLayout.LayoutParams clp =
+                    new LinearLayout.LayoutParams(0,
+                        ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+                clp.setMargins(dp(4), dp(4), dp(4), dp(4));
+                row.addView(card, clp);
+            }
+            grid.addView(row);
+        }
+        scroll.addView(grid);
+        panelView.addView(scroll, new LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, dp(196)));
+        return panelView;
+    }
+
+    /** Toolbox panel (4-square beside suggestions):
+     *  Theme, Emoji, Text editing, Clipboard, Settings.
+     *  No GIF/Sticker/Translate/voice typing (v1.1.1) —
+     *  Lipi stays offline and has no native voice typing.
+     *  \u2715 returns to typing. */
+    private View buildToolboxPanel() {
+        LinearLayout panelView = new LinearLayout(this);
+        panelView.setOrientation(LinearLayout.VERTICAL);
+        LinearLayout header = new LinearLayout(this);
+        header.setOrientation(LinearLayout.HORIZONTAL);
+        header.setGravity(Gravity.CENTER_VERTICAL);
+        header.setPadding(dp(6), dp(6), dp(6), dp(2));
+        TextView close = new TextView(this);
+        close.setText("\u2715");
+        close.setTextSize(18);
+        close.setGravity(Gravity.CENTER);
+        close.setTextColor(theme.specialText);
+        close.setBackground(rounded(theme.specialBg, 10));
+        close.setContentDescription("Back to typing");
+        close.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) {
+                feedback(v);
+                panel = PANEL_NONE;
+                rebuild();
+            }
+        });
+        header.addView(close, new LinearLayout.LayoutParams(dp(46), dp(42)));
+        TextView title = new TextView(this);
+        title.setText("Toolbox · টুলবক্স");
+        title.setTextSize(16);
+        title.setTextColor(theme.panelText);
+        title.setPadding(dp(12), 0, 0, 0);
+        header.addView(title);
+        panelView.addView(header);
+
+        String[][] tools = {
+            {"Theme", "Emoji"},
+            {"Text editing", "Clipboard"},
+            {"Settings", null},
+        };
+        int[][] icons = {
+            {R.drawable.ic_tool_theme, R.drawable.ic_tool_emoji},
+            {R.drawable.ic_tool_edit, R.drawable.ic_tool_clipboard},
+            {R.drawable.ic_tool_settings, 0},
+        };
+        int[][] targets = {
+            {PANEL_THEMES, PANEL_EMOJI},
+            {PANEL_EDIT, PANEL_CLIPBOARD},
+            {PANEL_SETTINGS, -1},
+        };
+        for (int r = 0; r < tools.length; r++) {
+            LinearLayout row = new LinearLayout(this);
+            row.setOrientation(LinearLayout.HORIZONTAL);
+            for (int c = 0; c < 2; c++) {
+                if (tools[r][c] == null) {
+                    // Empty half-row slot: Settings keeps the
+                    // same card width as the other tools.
+                    row.addView(new View(this),
+                        new LinearLayout.LayoutParams(0, dp(54), 1f));
+                    continue;
+                }
+                final int target = targets[r][c];
+                LinearLayout card = new LinearLayout(this);
+                card.setOrientation(LinearLayout.HORIZONTAL);
+                card.setGravity(Gravity.CENTER_VERTICAL);
+                card.setBackground(rounded(theme.keyBg, 28));
+                card.setPadding(dp(16), dp(10), dp(12), dp(10));
+                ImageView iv = new ImageView(this);
+                iv.setImageResource(icons[r][c]);
+                iv.setScaleType(ImageView.ScaleType.CENTER);
+                iv.setImageTintList(ColorStateList.valueOf(
+                    Themes.toolboxTint(theme)));
+                card.addView(iv, new LinearLayout.LayoutParams(dp(30), dp(30)));
+                TextView label = new TextView(this);
+                label.setText(tools[r][c]);
+                label.setTextSize(16);
+                label.setTextColor(theme.keyText);
+                label.setPadding(dp(10), 0, 0, 0);
+                card.addView(label, new LinearLayout.LayoutParams(
+                    0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+                TextView chevron = new TextView(this);
+                chevron.setText("\u203A");
+                chevron.setTextSize(20);
+                chevron.setTextColor(theme.keyText);
+                card.addView(chevron);
+                card.setOnClickListener(new View.OnClickListener() {
+                    @Override public void onClick(View v) {
+                        feedback(v);
+                        panel = target;
+                        rebuild();
+                    }
+                });
+                LinearLayout.LayoutParams clp =
+                    new LinearLayout.LayoutParams(0, dp(54), 1f);
+                clp.setMargins(dp(6), dp(4), dp(6), dp(4));
+                row.addView(card, clp);
+            }
+            panelView.addView(row);
         }
         return panelView;
     }
@@ -1860,12 +2210,12 @@ public class LipiImeService extends InputMethodService {
             }
         });
         tabs.addView(emojiBack,
-            new LinearLayout.LayoutParams(0, dp(42), 1.6f));
+            new LinearLayout.LayoutParams(0, dp(42), 1.4f));
         for (int i = 0; i < EmojiData.CATEGORY_ICONS.length; i++) {
             final int cat = i;
             TextView tab = new TextView(this);
             tab.setText(EmojiData.CATEGORY_ICONS[i]);
-            tab.setTextSize(19);
+            tab.setTextSize(17);
             tab.setGravity(Gravity.CENTER);
             if (i == emojiCategory) tab.setBackground(rounded(theme.specialBg, 10));
             tab.setOnClickListener(new View.OnClickListener() {
@@ -1922,7 +2272,7 @@ public class LipiImeService extends InputMethodService {
         bottom.add(new KeyDef("🌐", "globe", null, 0.95f, STYLE_SPECIAL));
         bottom.add(new KeyDef(Prefs.LAYOUT_SPACE_LABELS[layout], "space", null, 4.1f, STYLE_SPACE));
         bottom.add(new KeyDef("⌫", "back", null, 1.2f, STYLE_SPECIAL).icon(R.drawable.ic_backspace));
-        bottom.add(new KeyDef("↵", "enter", null, 1.35f, STYLE_ACCENT).icon(R.drawable.ic_enter));
+        bottom.add(enterKey(1.35f));
         panelView.addView(keyRow(bottom));
         return panelView;
     }
@@ -1940,49 +2290,119 @@ public class LipiImeService extends InputMethodService {
         panelView.setOrientation(LinearLayout.VERTICAL);
         panelView.addView(panelHeader("Clipboard · ক্লিপবোর্ড"));
         TextView note = new TextView(this);
-        note.setText("Kept only while Lipi is open — nothing is saved to disk.");
+        note.setText("Pin a clip to keep it longer. Pinned clips "
+            + "are saved only on this phone — delete anytime. "
+            + "Unpinned history lasts only while Lipi is open.");
         note.setTextSize(12);
         note.setTextColor(theme.panelText);
         note.setAlpha(0.75f);
         note.setPadding(dp(10), 0, dp(10), dp(6));
         panelView.addView(note);
 
+        final java.util.List<String> pinned = prefs.pinnedClips();
         List<String> clips = new ArrayList<String>();
-        String current = currentClipText();
-        if (current != null && !current.isEmpty()) clips.add(current);
-        for (String c : sessionClips) if (!clips.contains(c)) clips.add(c);
+        if (!privateField) {
+            String current = currentClipText();
+            if (current != null && !current.isEmpty()
+                    && !pinned.contains(current)) clips.add(current);
+            for (String c : sessionClips) {
+                if (!clips.contains(c) && !pinned.contains(c)) {
+                    clips.add(c);
+                }
+            }
+        }
 
         ScrollView scroll = new ScrollView(this);
         LinearLayout list = new LinearLayout(this);
         list.setOrientation(LinearLayout.VERTICAL);
-        if (clips.isEmpty()) {
-            list.addView(panelTitle("Nothing copied yet"));
+        if (!pinned.isEmpty()) {
+            list.addView(panelTitle("\uD83D\uDCCC Pinned"));
+            for (String clip : pinned) {
+                list.addView(clipRow(clip, true));
+            }
         }
-        for (final String clip : clips) {
-            TextView item = new TextView(this);
-            item.setText(clip.length() > 120 ? clip.substring(0, 120) + "…" : clip);
-            item.setTextSize(15);
-            item.setTextColor(theme.keyText);
-            item.setBackground(rounded(theme.keyBg, 12));
-            item.setPadding(dp(12), dp(10), dp(12), dp(10));
-            item.setOnClickListener(new View.OnClickListener() {
-                @Override public void onClick(View v) {
-                    feedback(v);
-                    commitComposingBest(false);
-                    commitDirect(clip);
-                    panel = PANEL_NONE;
-                    rebuild();
-                }
-            });
-            LinearLayout.LayoutParams ilp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-            ilp.setMargins(dp(8), dp(4), dp(8), dp(4));
-            list.addView(item, ilp);
+        if (!clips.isEmpty()) {
+            list.addView(panelTitle("Recent"));
+            for (String clip : clips) {
+                list.addView(clipRow(clip, false));
+            }
+        }
+        if (pinned.isEmpty() && clips.isEmpty()) {
+            list.addView(panelTitle("Nothing copied yet"));
         }
         scroll.addView(list);
         panelView.addView(scroll, new LinearLayout.LayoutParams(
-            ViewGroup.LayoutParams.MATCH_PARENT, dp(200)));
+            ViewGroup.LayoutParams.MATCH_PARENT, dp(196)));
         return panelView;
+    }
+
+    /** One clipboard row: tap pastes; \uD83D\uDCCC pins/unpins;
+     *  \u2715 deletes a pinned clip. */
+    private View clipRow(final String clip, final boolean isPinned) {
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setBackground(rounded(theme.keyBg, 12));
+        row.setPadding(dp(12), dp(6), dp(6), dp(6));
+        TextView item = new TextView(this);
+        item.setText(clip.length() > 120
+            ? clip.substring(0, 120) + "\u2026" : clip);
+        item.setTextSize(15);
+        item.setTextColor(theme.keyText);
+        item.setMaxLines(3);
+        item.setEllipsize(TextUtils.TruncateAt.END);
+        row.addView(item, new LinearLayout.LayoutParams(
+            0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        TextView pin = new TextView(this);
+        pin.setText(isPinned ? "\uD83D\uDCCC" : "\uD83D\uDCCC\uFE0E");
+        pin.setTextSize(18);
+        pin.setGravity(Gravity.CENTER);
+        pin.setAlpha(isPinned ? 1f : 0.45f);
+        pin.setContentDescription(isPinned ? "Unpin" : "Pin");
+        pin.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) {
+                feedback(v);
+                java.util.List<String> pins = prefs.pinnedClips();
+                pins = isPinned
+                    ? ClipboardPins.unpin(pins, clip)
+                    : ClipboardPins.pin(pins, clip);
+                prefs.setPinnedClips(pins);
+                rebuild();
+            }
+        });
+        row.addView(pin, new LinearLayout.LayoutParams(dp(44), dp(44)));
+        if (isPinned) {
+            TextView del = new TextView(this);
+            del.setText("\u2715");
+            del.setTextSize(17);
+            del.setGravity(Gravity.CENTER);
+            del.setTextColor(theme.keyText);
+            del.setContentDescription("Delete pinned clip");
+            del.setOnClickListener(new View.OnClickListener() {
+                @Override public void onClick(View v) {
+                    feedback(v);
+                    prefs.setPinnedClips(ClipboardPins.unpin(
+                        prefs.pinnedClips(), clip));
+                    rebuild();
+                }
+            });
+            row.addView(del, new LinearLayout.LayoutParams(dp(44), dp(44)));
+        }
+        row.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) {
+                feedback(v);
+                commitComposingBest(false);
+                commitDirect(clip);
+                panel = PANEL_NONE;
+                rebuild();
+            }
+        });
+        LinearLayout.LayoutParams ilp = new LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT,
+            ViewGroup.LayoutParams.WRAP_CONTENT);
+        ilp.setMargins(dp(8), dp(4), dp(8), dp(4));
+        row.setLayoutParams(ilp);
+        return row;
     }
 
     private View buildEditPanel() {
@@ -2438,12 +2858,33 @@ public class LipiImeService extends InputMethodService {
         commitComposingBest(false);
         InputConnection ic = getCurrentInputConnection();
         if (ic == null) return;
-        if (!multiline && editorAction != EditorInfo.IME_ACTION_NONE
-                && editorAction != EditorInfo.IME_ACTION_UNSPECIFIED) {
-            ic.performEditorAction(editorAction);
-        } else {
+        // v1.1.0: search/go/send/done/next perform the editor
+        // action (browser search, chat send); a plain multiline
+        // field with no action inserts a newline.
+        int action = EnterLogic.decide(editorAction,
+            editorImeOptions, multiline, editorActionLabel);
+        if (action == EnterLogic.NEWLINE) {
             ic.commitText("\n", 1);
             noteEdit(0, "\n");
+        } else {
+            boolean handled = ic.performEditorAction(action);
+            if (!handled) {
+                // Fallback only when the app did not handle the
+                // action: one hardware-style enter, never both.
+                long now = System.currentTimeMillis();
+                ic.sendKeyEvent(new KeyEvent(now, now,
+                    KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_ENTER, 0));
+                ic.sendKeyEvent(new KeyEvent(now, now,
+                    KeyEvent.ACTION_UP, KeyEvent.KEYCODE_ENTER, 0));
+            }
+            expectedSelEnd = -2;
+            lastCharKnown = false;
+            // After send/search/go/done, minimize. Next/previous
+            // keep the keyboard up for the next field.
+            if (EnterLogic.hideAfter(action)) {
+                requestHideSelf(0);
+                return;
+            }
         }
         maybeAutoCap();
         refreshKeyLabels();
@@ -2563,34 +3004,5 @@ public class LipiImeService extends InputMethodService {
         }
         shiftState = ShiftLogic.afterEdit(shiftState, before,
             autoCapOn, manualShiftOff, privateField);
-    }
-
-    // ---------------------------------------------------------------
-    // Voice typing: hand over to the phone's voice IME if one exists.
-    // No microphone permission is requested by Lipi itself.
-    // ---------------------------------------------------------------
-
-    private void startVoiceTyping() {
-        commitComposingBest(false);
-        if (Build.VERSION.SDK_INT < 28) {
-            Toast.makeText(this, "Voice typing needs Android 9 or newer",
-                Toast.LENGTH_SHORT).show();
-            return;
-        }
-        InputMethodManager imm =
-            (InputMethodManager) getSystemService(Context.INPUT_METHOD_SERVICE);
-        if (imm != null) {
-            for (InputMethodInfo info : imm.getEnabledInputMethodList()) {
-                String id = info.getId().toLowerCase();
-                String label = String.valueOf(info.loadLabel(getPackageManager())).toLowerCase();
-                if (id.contains("voice") || label.contains("voice")) {
-                    switchInputMethod(info.getId());
-                    return;
-                }
-            }
-        }
-        Toast.makeText(this,
-            "No voice keyboard found. Enable voice typing in phone settings.",
-            Toast.LENGTH_LONG).show();
     }
 }

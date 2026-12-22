@@ -567,6 +567,100 @@ public class EngineTest {
             }
         }
 
+
+        // ---- v1.1.0 enter action / minimize ----
+        isTrue("v110 search action",
+            EnterLogic.decide(EnterLogic.SEARCH, 0, false, null)
+                == EnterLogic.SEARCH);
+        isTrue("v110 send in multiline chat",
+            EnterLogic.decide(EnterLogic.SEND, 0, true, null)
+                == EnterLogic.SEND);
+        isTrue("v110 plain multiline newline",
+            EnterLogic.decide(EnterLogic.UNSPECIFIED, 0, true, null)
+                == EnterLogic.NEWLINE);
+        isTrue("v110 no-enter flag newline",
+            EnterLogic.decide(EnterLogic.SEND,
+                EnterLogic.FLAG_NO_ENTER_ACTION, true, null)
+                == EnterLogic.NEWLINE);
+        isTrue("v110 label search",
+            EnterLogic.decide(0, 0, false, "Search")
+                == EnterLogic.SEARCH);
+        isTrue("v110 hide after send/search/go/done",
+            EnterLogic.hideAfter(EnterLogic.SEND)
+            && EnterLogic.hideAfter(EnterLogic.SEARCH)
+            && EnterLogic.hideAfter(EnterLogic.GO)
+            && EnterLogic.hideAfter(EnterLogic.DONE));
+        isTrue("v110 stay after next/previous",
+            !EnterLogic.hideAfter(EnterLogic.NEXT)
+            && !EnterLogic.hideAfter(EnterLogic.PREVIOUS));
+        // ---- v1.1.0 symbol alternates ----
+        isTrue("v110 fraction on 1",
+            java.util.Arrays.asList(SymbolAlternates.forSymbol("1"))
+                .contains("\u00BD"));
+        isTrue("v110 bengali digit alternates",
+            java.util.Arrays.asList(
+                SymbolAlternates.forSymbol("\u09E7")).contains("1"));
+        isTrue("v110 dash variants",
+            java.util.Arrays.asList(SymbolAlternates.forSymbol("-"))
+                .contains("\u2014"));
+        isTrue("v110 math alternates",
+            java.util.Arrays.asList(SymbolAlternates.forSymbol("="))
+                .contains("\u2260")
+            && java.util.Arrays.asList(
+                SymbolAlternates.forSymbol("^")).contains("\u03C0"));
+        isTrue("v110 arrows",
+            java.util.Arrays.asList(SymbolAlternates.forSymbol("|"))
+                .contains("\u2192"));
+        // No Bengali letters in any alternate (phonetic rule):
+        // Bengali block allowed only digits and \u0982\u0983\u0981\u09F3.
+        boolean altClean = true;
+        for (String sym : new String[]{"1","-","=","^","|","$",
+                "\u09E7","\u09F3"}) {
+            for (String alt : SymbolAlternates.forSymbol(sym)) {
+                for (char c : alt.toCharArray()) {
+                    if (c >= '\u0980' && c <= '\u09FF'
+                            && "\u09E6\u09E7\u09E8\u09E9\u09EA\u09EB\u09EC\u09ED\u09EE\u09EF\u0982\u0983\u0981\u09F3"
+                                .indexOf(c) < 0) altClean = false;
+                }
+            }
+        }
+        isTrue("v110 alternates no bengali letters", altClean);
+        // ---- v1.1.0 clipboard pins ----
+        java.util.List<String> pins = ClipboardPins.pin(
+            new java.util.ArrayList<String>(), "hello \u09AC\u09BE\u0982\u09B2\u09BE");
+        pins = ClipboardPins.pin(pins, "line1\nline2");
+        isTrue("v110 pins roundtrip",
+            pins.equals(ClipboardPins.parse(
+                ClipboardPins.serialize(pins))));
+        pins = ClipboardPins.pin(pins, "hello \u09AC\u09BE\u0982\u09B2\u09BE");
+        isTrue("v110 repin moves front, no dup",
+            pins.size() == 2 && pins.get(0).startsWith("hello"));
+        pins = ClipboardPins.unpin(pins, pins.get(0));
+        isTrue("v110 unpin/delete", pins.size() == 1);
+        // ---- v1.1.0 emoji + flags ----
+        isTrue("v110 emoji categories aligned",
+            EmojiData.CATEGORY_NAMES.length
+                == EmojiData.CATEGORY_ICONS.length
+            && EmojiData.CATEGORY_NAMES.length
+                == EmojiData.CATEGORIES.length);
+        String flags = EmojiData.CATEGORIES[
+            EmojiData.CATEGORIES.length - 1];
+        isTrue("v110 flags BD SA present",
+            flags.contains("\uD83C\uDDE7\uD83C\uDDE9")
+            && flags.contains("\uD83C\uDDF8\uD83C\uDDE6"));
+        isTrue("v110 emoji total comprehensive",
+            EmojiData.totalCount() > 1100);
+        isTrue("v110 flags count",
+            EmojiData.count(EmojiData.CATEGORIES.length - 1) > 240);
+        // ---- v1.1.0 themes ----
+        isTrue("v110 theme count", Themes.NAMES.length >= 17);
+        isTrue("v110 deep green still first/default",
+            Themes.NAMES[0].equals("Deep Green Premium")
+            && Prefs.defaultTheme() == Themes.DEEP_GREEN);
+        isTrue("v110 dynamic follows system",
+            Themes.resolve(Themes.DYNAMIC, true).dark
+            && !Themes.resolve(Themes.DYNAMIC, false).dark);
+
         System.out.println("Tests: " + passed + " passed, " + failed + " failed");
         if (failed > 0) System.exit(1);
     }

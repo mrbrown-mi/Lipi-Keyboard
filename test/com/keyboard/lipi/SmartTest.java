@@ -233,6 +233,33 @@ public class SmartTest {
             EnglishWords.suggest("qwertyuiopasdfghjklzxcvbnm",
                 null, 3).size() <= 3);
 
+
+        // ---- v1.1.0 chat seed pack ----
+        SmartSuggest seedSmart = new SmartSuggest();
+        isTrue("v110 seed pack size",
+            SmartSuggest.seedNextWordCount() >= 91
+            && SmartSuggest.seedNextSuggestionCount() >= 280);
+        String[][] seedExamples = {
+            {"\u09AE\u09BE", "\u0995\u09C7\u09AE\u09A8"},
+            {"\u099F\u09BE\u0995\u09BE", "\u09AA\u09BE\u09A0\u09BF\u09AF\u09BC\u09C7\u099B\u09BF"},
+            {"\u0995\u09BE\u099C", "\u09B6\u09C7\u09B7"},
+            {"\u09A6\u09C7\u09B6\u09C7", "\u09AF\u09BE\u09AC\u09CB"},
+            {"\u09AA\u09B0\u09C7", "\u0995\u09A5\u09BE"},
+        };
+        for (String[] ex : seedExamples) {
+            java.util.List<String> nx =
+                seedSmart.nextWords(ex[0], null, 3);
+            isTrue("v110 seed " + ex[0] + " -> " + ex[1],
+                !nx.isEmpty() && nx.get(0).equals(ex[1]));
+        }
+        // Personal learning still wins over seeds.
+        java.util.Map<String, java.util.Map<String, Integer>> mine =
+            new java.util.HashMap<String, java.util.Map<String, Integer>>();
+        SmartSuggest.learnPair(mine, "\u09AE\u09BE", "\u09AD\u09BE\u09B2\u09CB");
+        isTrue("v110 personal wins over seed",
+            seedSmart.nextWords("\u09AE\u09BE", mine, 3)
+                .get(0).equals("\u09AD\u09BE\u09B2\u09CB"));
+
         System.out.println("Smart tests: " + passed + " passed, "
             + failed + " failed");
         if (failed > 0) System.exit(1);

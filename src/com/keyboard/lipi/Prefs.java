@@ -212,7 +212,8 @@ public final class Prefs {
     }
     public void setLayout(int layout) { sp.edit().putInt("layout", layout).apply(); }
 
-    public int theme() { return sp.getInt("theme", defaultTheme()); }
+    public int theme() { int v = sp.getInt("theme", defaultTheme());
+        return (v >= 0 && v < Themes.NAMES.length) ? v : defaultTheme(); }
     public void setTheme(int theme) { sp.edit().putInt("theme", theme).apply(); }
 
     public boolean sound() { return sp.getBoolean("sound", false); }
@@ -308,6 +309,20 @@ public final class Prefs {
     public String personalPairs() { return sp.getString("personal_pairs", ""); }
     public void setPersonalPairs(String data) {
         sp.edit().putString("personal_pairs", data).apply();
+    }
+
+    /** Pinned clipboard clips (v1.1.0): saved only in Lipi's
+     *  private storage on this phone, delete anytime. Unpinned
+     *  clipboard history stays session-only in memory. */
+    public java.util.List<String> pinnedClips() {
+        return ClipboardPins.parse(sp.getString("pinned_clips", ""));
+    }
+    public void setPinnedClips(java.util.List<String> pins) {
+        sp.edit().putString("pinned_clips",
+            ClipboardPins.serialize(pins)).apply();
+    }
+    public void clearPinnedClips() {
+        sp.edit().remove("pinned_clips").apply();
     }
 
     /** Recent emoji, most recent first, stored as a space-separated string. */

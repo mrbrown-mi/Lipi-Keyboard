@@ -4,8 +4,8 @@ A standalone, fully offline Android keyboard for Bangla and English.
 
 ## Download
 
-**[Lipi Keyboard v1.0.0](https://github.com/mrbrown-mi/Lipi-Keyboard/releases/tag/v1.0.0)**
-— download `LipiKeyboard.apk` from the release and install it
+**[Lipi Keyboard v1.1.1](https://github.com/mrbrown-mi/Lipi-Keyboard/releases/download/v1.1.1/LipiKeyboard.apk)**
+— download `LipiKeyboard.apk` and install it
 (Android 8.0 / API 26 or newer). Then open Lipi Keyboard, enable it,
 and select it as your keyboard.
 
@@ -23,10 +23,19 @@ and select it as your keyboard.
   and near-miss correction, fully offline
 - **Next-word prediction** in Bengali and English, with personal
   learning that stays on your phone
-- **Themes** — Deep Green Premium, Light, Dark, Blue & Yellow
-  Premium, and System
-- **Toolbox** — emoji, clipboard, themes, voice typing (hands over to
-  your phone's voice keyboard), text editing, and settings
+- **17 themes** — Deep Green Premium, Light, Dark, Blue & Yellow
+  Premium, System, Dynamic Color, and premium colour themes
+  (Sunset, Red, Green, Teal, Blue, Cyan, Purple, Pink, Orange,
+  Slate Dark, Ocean Dark)
+- **Toolbox** — tap the 4-square button beside the suggestions
+  (or use the toolbar) for emoji with country flags, clipboard
+  with pinned clips, themes, text editing, and settings
+- **Enter key** — Search/Go/Send/Done in search boxes and chats,
+  then the keyboard minimizes; newline in plain text fields
+- **Long-press symbols** — fractions, Greek/math, arrows and
+  currency alternates in the number/symbol layout; English
+  letters long-press for styled variants (a → à á â ä æ ã å ā),
+  popup above the key
 - **Gboard-style feel** — instant touch-down typing, key popup,
   long-press top row for numbers, swipe the space bar to move the
   cursor, symbols in two pages
@@ -38,9 +47,15 @@ and select it as your keyboard.
 ## Privacy
 
 No permissions at all — no internet, no ads, no analytics.
-Clipboard history is kept in memory only while the keyboard is open.
-Password fields get no suggestions and no learning. Words Lipi
-learns from your typing stay on your phone only.
+Unpinned clipboard history is kept in memory only while the
+keyboard is open; clips you pin are saved only on your phone
+and can be unpinned or deleted anytime. Password fields get
+no suggestions and no learning. Words Lipi learns from your
+typing stay on your phone only.
+
+Some banking apps require Gboard or your phone's built-in
+keyboard and may call other keyboards untrusted. Tap 🌐 to
+switch before opening your bank app, then switch back to Lipi.
 
 ## Build from source
 
@@ -49,7 +64,7 @@ android-36.
 
 ```sh
 ./test.sh    # unit tests
-./build.sh   # builds LipiKeyboard.apk (version 1.0.0)
+./build.sh   # builds LipiKeyboard.apk (version 1.1.1)
 ```
 
 Launcher icons ship base64-encoded in `icons-base64/` and are
@@ -59,17 +74,30 @@ install over previous versions; otherwise a local key is created.
 
 ## Credits
 
-- Bengali word list and phonetic frequency data:
-  [MinhasKamal/BengaliDictionary](https://github.com/MinhasKamal/BengaliDictionary)
-  by Minhas Kamal (GNU GPL v3)
-- Next-word data derived from
-  [Bengali Wikipedia](https://bn.wikipedia.org) contributors
-  (CC BY-SA 4.0)
-- English word frequencies derived from
-  [hermitdave/FrequencyWords](https://github.com/hermitdave/FrequencyWords)
-  (CC BY-SA 4.0)
+Third-Party Licenses and Attributions
 
-Data details and licenses: see [DATA-LICENSES.md](DATA-LICENSES.md).
+1. Bengali Dictionary and Word Frequency Data
+
+Author: Minhas Kamal
+Source: https://github.com/MinhasKamal/BengaliDictionary
+License: GNU General Public License v3.0
+
+2. Bengali Next-Word Prediction Data
+
+Source: Bengali Wikipedia contributors
+License: Creative Commons Attribution-ShareAlike 4.0 International
+License URL: https://creativecommons.org/licenses/by-sa/4.0/
+
+3. English Word Frequency Data
+
+Author/Source: hermitdave/FrequencyWords
+Source: https://github.com/hermitdave/FrequencyWords
+License: Creative Commons Attribution-ShareAlike 4.0 International
+License URL: https://creativecommons.org/licenses/by-sa/4.0/
+
+All third-party materials remain subject to their respective licenses.
+
+Data details: see [DATA-LICENSES.md](DATA-LICENSES.md).
 
 Built with Muse.
 

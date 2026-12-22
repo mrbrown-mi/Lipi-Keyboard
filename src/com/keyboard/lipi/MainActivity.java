@@ -5,6 +5,7 @@ import android.content.Context;
 import android.content.Intent;
 import android.content.res.Configuration;
 import android.graphics.Typeface;
+import android.net.Uri;
 import android.graphics.drawable.GradientDrawable;
 import android.os.Build;
 import android.os.Bundle;
@@ -30,7 +31,7 @@ import java.util.Map;
  * First open / not set up: setup asking Step 1 Enable, Step 2
  * Select. After setup: "Lipi settings" grouped-card list —
  * Languages, Preferences, Theme, Corrections &amp; suggestions,
- * Voice typing, Emojis, Clipboard, Dictionary, About &amp; Licenses.
+ * Emojis, Clipboard, Dictionary, About &amp; Licenses.
  * No rows for features Lipi does not have (no Glide, no GIFs).
  * The Try-it field lives at the top of Languages.
  */
@@ -41,7 +42,6 @@ public class MainActivity extends Activity {
     private static final int PAGE_PREFERENCES = 2;
     private static final int PAGE_THEME = 3;
     private static final int PAGE_CORRECTIONS = 4;
-    private static final int PAGE_VOICE = 5;
     private static final int PAGE_EMOJI = 6;
     private static final int PAGE_CLIPBOARD = 7;
     private static final int PAGE_DICTIONARY = 8;
@@ -306,7 +306,6 @@ public class MainActivity extends Activity {
             case PAGE_PREFERENCES: buildPreferences(); break;
             case PAGE_THEME: buildThemePage(); break;
             case PAGE_CORRECTIONS: buildCorrections(); break;
-            case PAGE_VOICE: buildVoice(); break;
             case PAGE_EMOJI: buildEmoji(); break;
             case PAGE_CLIPBOARD: buildClipboard(); break;
             case PAGE_DICTIONARY: buildDictionary(); break;
@@ -402,8 +401,6 @@ public class MainActivity extends Activity {
         g2.addView(cardRow("A✓", "Corrections & suggestions", null,
             goTo(PAGE_CORRECTIONS)));
         divider(g2);
-        g2.addView(cardRow("🎤", "Voice typing", null, goTo(PAGE_VOICE)));
-        divider(g2);
         g2.addView(cardRow("😀", "Emojis", null, goTo(PAGE_EMOJI)));
         add(g2, 14);
 
@@ -413,7 +410,7 @@ public class MainActivity extends Activity {
         g3.addView(cardRow("📖", "Dictionary", null,
             goTo(PAGE_DICTIONARY)));
         divider(g3);
-        g3.addView(cardRow("ℹ", "About & Licenses", "Lipi Keyboard v1.0.0",
+        g3.addView(cardRow("ℹ", "About & Licenses", "Lipi Keyboard v1.1.1",
             goTo(PAGE_ABOUT)));
         add(g3, 14);
     }
@@ -509,34 +506,50 @@ public class MainActivity extends Activity {
 
     private void buildThemePage() {
         header("Theme", true);
-        LinearLayout g = group();
-        for (int i = 0; i < Themes.NAMES.length; i++) {
-            final int target = i;
-            if (i > 0) divider(g);
+        // v1.1.0 theme cards, 3 columns like the reference.
+        for (int rowStart = 0; rowStart < Themes.NAMES.length;
+                rowStart += 3) {
             LinearLayout row = new LinearLayout(this);
             row.setOrientation(LinearLayout.HORIZONTAL);
-            row.setGravity(Gravity.CENTER_VERTICAL);
-            row.setPadding(dp(18), dp(12), dp(18), dp(12));
-            TextView swatch = new TextView(this);
-            swatch.setText(prefs.theme() == i ? "✓" : "");
-            swatch.setGravity(Gravity.CENTER);
-            swatch.setTextSize(16);
-            swatch.setTextColor(Themes.swatchCheck(i));
-            swatch.setBackground(swatchDrawable(Themes.swatch(i), 20));
-            LinearLayout.LayoutParams slp =
-                new LinearLayout.LayoutParams(dp(40), dp(40));
-            slp.rightMargin = dp(14);
-            row.addView(swatch, slp);
-            row.addView(text(Themes.NAMES[i], 16, theme.panelText, false));
-            row.setOnClickListener(new View.OnClickListener() {
-                @Override public void onClick(View v) {
-                    prefs.setTheme(target);
-                    build();
+            for (int i = rowStart;
+                    i < Math.min(rowStart + 3, Themes.NAMES.length); i++) {
+                final int target = i;
+                LinearLayout card = new LinearLayout(this);
+                card.setOrientation(LinearLayout.VERTICAL);
+                card.setGravity(Gravity.CENTER);
+                card.setPadding(dp(6), dp(8), dp(6), dp(8));
+                if (prefs.theme() == i) {
+                    card.setBackground(rounded(theme.specialBg, 16));
                 }
-            });
-            g.addView(row);
+                TextView swatch = new TextView(this);
+                swatch.setText(prefs.theme() == i ? "\u2713" : "");
+                swatch.setGravity(Gravity.CENTER);
+                swatch.setTextSize(22);
+                swatch.setTextColor(Themes.swatchCheck(i));
+                swatch.setBackground(swatchDrawable(Themes.swatch(i), 16));
+                card.addView(swatch, new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, dp(64)));
+                TextView name = text(Themes.NAMES[i], 12,
+                    theme.panelText, false);
+                name.setGravity(Gravity.CENTER);
+                name.setSingleLine(true);
+                name.setEllipsize(android.text.TextUtils.TruncateAt.END);
+                name.setPadding(0, dp(6), 0, 0);
+                card.addView(name);
+                card.setOnClickListener(new View.OnClickListener() {
+                    @Override public void onClick(View v) {
+                        prefs.setTheme(target);
+                        build();
+                    }
+                });
+                LinearLayout.LayoutParams clp =
+                    new LinearLayout.LayoutParams(0,
+                        ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+                clp.setMargins(dp(4), dp(4), dp(4), dp(4));
+                row.addView(card, clp);
+            }
+            add(row, rowStart == 0 ? 14 : 0);
         }
-        add(g, 18);
     }
 
     private void buildCorrections() {
@@ -575,24 +588,6 @@ public class MainActivity extends Activity {
         add(note, 12);
     }
 
-    private void buildVoice() {
-        header("Voice typing", true);
-        LinearLayout g = group();
-        g.addView(cardRow("🎤", "Voice typing",
-            "Tap 🎤 on the keyboard toolbar. Lipi hands over to your "
-            + "phone's voice keyboard — Lipi itself asks for no "
-            + "microphone permission.",
-            null));
-        add(g, 18);
-        add(button("Open keyboard settings", false,
-            new View.OnClickListener() {
-                @Override public void onClick(View v) {
-                    startActivity(new Intent(
-                        Settings.ACTION_INPUT_METHOD_SETTINGS));
-                }
-            }), 12);
-    }
-
     private void buildEmoji() {
         header("Emojis", true);
         LinearLayout g = group();
@@ -619,11 +614,29 @@ public class MainActivity extends Activity {
     private void buildClipboard() {
         header("Clipboard", true);
         LinearLayout g = group();
+        int pins = prefs.pinnedClips().size();
         g.addView(cardRow("📋", "Clipboard",
-            "Tap 📋 on the keyboard toolbar to paste. Clipboard "
-            + "history is kept only while Lipi is open — nothing "
-            + "is saved to disk.", null));
+            "Tap 📋 on the keyboard to paste. Pin a clip with "
+            + "📌 to keep it longer: pinned clips are saved "
+            + "only on this phone and can be unpinned or deleted "
+            + "anytime. Unpinned history lasts only while Lipi "
+            + "is open. Nothing leaves your phone.", null));
+        if (pins > 0) {
+            divider(g);
+            g.addView(cardRow("📌", "Pinned clips",
+                pins + (pins == 1 ? " clip" : " clips")
+                + " saved on this phone", null));
+        }
         add(g, 18);
+        if (pins > 0) {
+            add(button("Delete all pinned clips", false,
+                new View.OnClickListener() {
+                    @Override public void onClick(View v) {
+                        prefs.clearPinnedClips();
+                        build();
+                    }
+                }), 12);
+        }
     }
 
     private void buildDictionary() {
@@ -665,36 +678,77 @@ public class MainActivity extends Activity {
 
     private void buildAbout() {
         header("About & Licenses", true);
+
+        LinearLayout hero = new LinearLayout(this);
+        hero.setOrientation(LinearLayout.VERTICAL);
+        hero.setGravity(Gravity.CENTER_HORIZONTAL);
+        hero.setBackground(rounded(theme.panelBg, 24));
+        hero.setPadding(dp(20), dp(24), dp(20), dp(24));
+        ImageView icon = new ImageView(this);
+        icon.setImageResource(R.mipmap.ic_launcher);
+        hero.addView(icon, new LinearLayout.LayoutParams(dp(88), dp(88)));
+        TextView title = text("Lipi Keyboard · লিপি কীবোর্ড", 24,
+            theme.panelText, true);
+        title.setGravity(Gravity.CENTER);
+        title.setPadding(0, dp(14), 0, 0);
+        hero.addView(title);
+        TextView version = text("Version 1.1.1", 14,
+            theme.suggestionText, true);
+        version.setGravity(Gravity.CENTER);
+        version.setPadding(0, dp(4), 0, 0);
+        hero.addView(version);
+        TextView desc = text("A fully offline Bangla & English "
+            + "keyboard.\nEnglish · Bengali Phonetic · Avro অভ্র · বাংলা",
+            15, theme.panelText, false);
+        desc.setGravity(Gravity.CENTER);
+        desc.setAlpha(0.85f);
+        desc.setPadding(0, dp(10), 0, 0);
+        hero.addView(desc);
+        add(hero, 16);
+
         LinearLayout g = group();
-        TextView about = text("Lipi Keyboard v1.0.0\n"
-            + "Fully offline · no internet permission · no ads\n"
-            + "Built with Muse\n"
-            + "Free software under the GNU General Public "
-            + "License v3 (GPL-3.0).\n\n"
-            + "Smart suggestions use the Bengali word list and "
-            + "phonetic frequency data from "
-            + "MinhasKamal/BengaliDictionary "
-            + "(github.com/MinhasKamal/BengaliDictionary), licensed "
-            + "under the GNU General Public License v3.0 "
-            + "(gnu.org/licenses/gpl-3.0).\n\n"
-            + "Next-word suggestion data is derived from Bengali "
-            + "Wikipedia contributors (bn.wikipedia.org), licensed "
-            + "under Creative Commons Attribution-ShareAlike 4.0 "
-            + "(creativecommons.org/licenses/by-sa/4.0). The derived "
-            + "word-pair data is shared under the same CC BY-SA 4.0 "
-            + "license.\n\n"
-            + "English suggestion data is derived from "
-            + "hermitdave/FrequencyWords (OpenSubtitles word "
-            + "frequencies, github.com/hermitdave/FrequencyWords), "
-            + "licensed under Creative Commons "
-            + "Attribution-ShareAlike 4.0. The derived word list "
-            + "is shared under the same CC BY-SA 4.0 license.\n\n"
-            + "Words Lipi learns from your typing stay on this "
-            + "phone only and are never learned from password fields.",
+        g.addView(cardRow("🔒", "Privacy",
+            "Fully offline · zero permissions · no internet, "
+            + "no ads, no analytics. Password fields get no "
+            + "suggestions and no learning. Words Lipi learns "
+            + "and clips you pin stay only on this phone; "
+            + "delete them anytime in Dictionary / Clipboard.",
+            null));
+        divider(g);
+        g.addView(cardRow("🏦", "Banking apps",
+            "Some bank apps require Gboard or your phone's "
+            + "built-in keyboard and may call other keyboards "
+            + "untrusted. Tap 🌐 to switch before opening your "
+            + "bank app, then switch back to Lipi after.",
+            null));
+        divider(g);
+        g.addView(cardRow("💻", "Source code",
+            "github.com/mrbrown-mi/Lipi-Keyboard",
+            new View.OnClickListener() {
+                @Override public void onClick(View v) {
+                    startActivity(new Intent(Intent.ACTION_VIEW,
+                        Uri.parse("https://github.com/mrbrown-mi/"
+                            + "Lipi-Keyboard")));
+                }
+            }));
+        divider(g);
+        g.addView(cardRow("⚖", "License",
+            "Free software under the GNU General Public "
+            + "License v3 (GPL-3.0).", null));
+        add(g, 14);
+
+        LinearLayout creditsGroup = group();
+        TextView credits = text("Third-Party Licenses and Attributions\n\n1. Bengali Dictionary and Word Frequency Data\n\nAuthor: Minhas Kamal\nSource: https://github.com/MinhasKamal/BengaliDictionary\nLicense: GNU General Public License v3.0\n\n2. Bengali Next-Word Prediction Data\n\nSource: Bengali Wikipedia contributors\nLicense: Creative Commons Attribution-ShareAlike 4.0 International\nLicense URL: https://creativecommons.org/licenses/by-sa/4.0/\n\n3. English Word Frequency Data\n\nAuthor/Source: hermitdave/FrequencyWords\nSource: https://github.com/hermitdave/FrequencyWords\nLicense: Creative Commons Attribution-ShareAlike 4.0 International\nLicense URL: https://creativecommons.org/licenses/by-sa/4.0/\n\nAll third-party materials remain subject to their respective licenses.",
             13, theme.panelText, false);
-        about.setAlpha(0.9f);
-        about.setPadding(dp(18), dp(16), dp(18), dp(16));
-        g.addView(about);
-        add(g, 18);
+        credits.setAlpha(0.92f);
+        credits.setPadding(dp(18), dp(16), dp(18), dp(16));
+        creditsGroup.addView(credits);
+        add(creditsGroup, 14);
+
+        TextView built = text("Built with Muse", 13,
+            theme.panelText, false);
+        built.setGravity(Gravity.CENTER);
+        built.setAlpha(0.7f);
+        add(built, 16);
     }
 }

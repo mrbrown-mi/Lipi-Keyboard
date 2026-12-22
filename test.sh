@@ -17,11 +17,19 @@ javac -encoding UTF-8 -classpath "$ANDROID_JAR" -d build/test-classes \
   src/com/keyboard/lipi/SuggestionStrip.java \
   src/com/keyboard/lipi/ShiftLogic.java \
   src/com/keyboard/lipi/KeyTouchLogic.java \
+  src/com/keyboard/lipi/EmojiData.java \
+  src/com/keyboard/lipi/EnterLogic.java \
+  src/com/keyboard/lipi/SymbolAlternates.java \
+  src/com/keyboard/lipi/ClipboardPins.java \
+  src/com/keyboard/lipi/PopupGeometry.java \
+  src/com/keyboard/lipi/EnglishAlternates.java \
   test/com/keyboard/lipi/EngineTest.java \
   test/com/keyboard/lipi/ComposerTest.java \
   test/com/keyboard/lipi/SmartTest.java \
-  test/com/keyboard/lipi/StripTest.java
+  test/com/keyboard/lipi/StripTest.java \
+  test/com/keyboard/lipi/PopupTest.java
 java -cp build/test-classes com.keyboard.lipi.EngineTest
 java -cp build/test-classes com.keyboard.lipi.ComposerTest
 java -cp build/test-classes com.keyboard.lipi.SmartTest
 java -cp build/test-classes com.keyboard.lipi.StripTest
+java -cp build/test-classes com.keyboard.lipi.PopupTest

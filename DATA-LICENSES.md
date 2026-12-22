@@ -1,9 +1,32 @@
-# Data licenses — Lipi Keyboard v1.0.0
+# Data licenses — Lipi Keyboard v1.1.0
 
 Lipi Keyboard itself is free software under the **GNU General
 Public License v3** (GPL-3.0) — see `LICENSE`. It is fully offline. The suggestion data below is bundled
 in the APK under `assets/` and credited in the app's About & Licenses
 screen.
+
+Third-Party Licenses and Attributions
+
+1. Bengali Dictionary and Word Frequency Data
+
+Author: Minhas Kamal
+Source: https://github.com/MinhasKamal/BengaliDictionary
+License: GNU General Public License v3.0
+
+2. Bengali Next-Word Prediction Data
+
+Source: Bengali Wikipedia contributors
+License: Creative Commons Attribution-ShareAlike 4.0 International
+License URL: https://creativecommons.org/licenses/by-sa/4.0/
+
+3. English Word Frequency Data
+
+Author/Source: hermitdave/FrequencyWords
+Source: https://github.com/hermitdave/FrequencyWords
+License: Creative Commons Attribution-ShareAlike 4.0 International
+License URL: https://creativecommons.org/licenses/by-sa/4.0/
+
+All third-party materials remain subject to their respective licenses.
 
 ## Bengali word list & phonetic frequency (GPL-3.0)
 
