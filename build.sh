@@ -4,7 +4,12 @@ cd "$(dirname "$0")"
 if [ -z "${JAVA_HOME:-}" ] && [ -d "$HOME/workspace/tools/jdk" ]; then JAVA_HOME="$HOME/workspace/tools/jdk"; fi
 if [ -n "${JAVA_HOME:-}" ]; then export JAVA_HOME; export PATH="$JAVA_HOME/bin:$PATH"; fi
 SDK="${ANDROID_SDK:-${ANDROID_HOME:-$HOME/workspace/tools/android-sdk}}"
-BT="$SDK/build-tools/36.0.0"; ANDROID_JAR="$SDK/platforms/android-36/android.jar"
+if [ -d "$SDK/build-tools/36.0.0" ]; then
+  BT="$SDK/build-tools/36.0.0"
+else
+  BT="$(ls -d "$SDK"/build-tools/* 2>/dev/null | sort -V | tail -n 1)"
+fi
+ANDROID_JAR="$SDK/platforms/android-36/android.jar"
 OUT_DIR="${OUT_DIR:-.}"; mkdir -p "$OUT_DIR"
 # Launcher icons ship base64-encoded (icons-base64/); restore if missing.
 if [ ! -f res/mipmap-xxxhdpi/ic_launcher.png ] && [ -d icons-base64 ]; then
@@ -24,7 +29,7 @@ ASSETS_ARG=""
 if [ -d assets ]; then ASSETS_ARG="-A assets"; fi
 "$BT/aapt2" link -o build/unsigned.apk -I "$ANDROID_JAR" --manifest AndroidManifest.xml \
   --java build/gen --min-sdk-version 26 --target-sdk-version 36 \
-  --version-code 17 --version-name 1.1.1 $ASSETS_ARG build/compiled.zip
+  --version-code 18 --version-name 1.2.0 $ASSETS_ARG build/compiled.zip
 find src build/gen -name '*.java' > build/sources.txt
 javac -encoding UTF-8 -source 8 -target 8 -classpath "$ANDROID_JAR" -d build/classes @build/sources.txt
 "$BT/d8" --lib "$ANDROID_JAR" --min-api 26 --output build/dex $(find build/classes -name '*.class')

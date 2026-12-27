@@ -116,6 +116,19 @@ public class LipiImeService extends InputMethodService {
     private boolean doubleSpaceOn = true;
     private boolean numberRowOn = false;
     private boolean keyPopupOn = true;
+    private boolean keyHintsOn = false; // v1.2.0 default OFF
+    private int keyboardHeightLevel = Prefs.HEIGHT_NORMAL;
+    private int oneHandedMode = Prefs.ONE_HAND_OFF;
+    // v1.2.0 real emoji search: free-text query typed on Lipi's
+    // own keys inside the emoji panel. It never touches the host
+    // editor, is never learned, and is not persisted.
+    private String emojiQuery = "";
+    private boolean emojiSearchActive = false;
+    private int emojiQueryLastAppend = 0;
+    private TextView emojiSearchField;
+    private TextView emojiClearBtn;
+    private LinearLayout emojiGridBox;
+    private List<TextShortcuts.Entry> shortcutsCache = new ArrayList<TextShortcuts.Entry>();
     private float density = 1f;
     private AudioManager audioManager;
     private final java.util.Map<String, String> learnedCache =
@@ -178,6 +191,9 @@ public class LipiImeService extends InputMethodService {
         doubleSpaceOn = prefs.doubleSpacePeriod();
         numberRowOn = prefs.numberRow();
         keyPopupOn = prefs.keyPopup();
+        keyHintsOn = prefs.showKeyHints();
+        keyboardHeightLevel = prefs.keyboardHeight();
+        oneHandedMode = prefs.oneHanded();
         smartOn = prefs.smartSuggestions();
         autoCorrectOn = prefs.autoCorrect();
         nextWordOn = prefs.nextWord();
@@ -190,6 +206,7 @@ public class LipiImeService extends InputMethodService {
         for (String w : prefs.learnedEnglish().split(" ")) {
             if (!w.isEmpty()) learnedEnglishCache.add(w);
         }
+        shortcutsCache = prefs.textShortcuts();
         learnedLoaded = true;
         stripCacheKey = null;
     }
@@ -245,11 +262,26 @@ public class LipiImeService extends InputMethodService {
                 // Unpinned history: session-only, memory only.
                 // Never capture while a password/private field
                 // is focused. Pinned clips are explicit (panel).
-                if (privateField) return;
                 String text = currentClipText();
-                if (text != null && !text.isEmpty() && !sessionClips.contains(text)) {
+                // v1.2.0: Lipi's own settings tap-to-copy (recent
+                // emoji, pinned clip, source URL) is marked and
+                // must never be captured into session history.
+                if (ClipboardPins.shouldCaptureClip(text, privateField,
+                        currentClipMarkedSelf(),
+                        prefs.selfCopiedClipToken(),
+                        prefs.selfCopiedClipAt(),
+                        System.currentTimeMillis(), sessionClips)) {
                     sessionClips.add(0, text);
                     while (sessionClips.size() > 10) sessionClips.remove(sessionClips.size() - 1);
+                } else if (text != null && !text.isEmpty()
+                        && !ClipboardPins.isSelfClip(text,
+                            currentClipMarkedSelf(),
+                            prefs.selfCopiedClipToken(),
+                            prefs.selfCopiedClipAt(),
+                            System.currentTimeMillis())) {
+                    // A genuinely different clip replaced Lipi's
+                    // own copy; the fallback guard is spent.
+                    prefs.clearSelfCopiedClip();
                 }
             }
         };
@@ -298,6 +330,8 @@ public class LipiImeService extends InputMethodService {
 
     @Override
     public void onDestroy() {
+        flushPersonalPairs();
+        handler.removeCallbacksAndMessages(null);
         if (clipboard != null && clipListener != null) {
             clipboard.removePrimaryClipChangedListener(clipListener);
         }
@@ -345,6 +379,8 @@ public class LipiImeService extends InputMethodService {
         layout = prefs.layout(); // English first, then last used layout
         panel = PANEL_NONE;
         symbolsPage = 0;
+        emojiSearchActive = false;
+        emojiQuery = "";
         // On a restart of the same field keep the word: its text is
         // already committed and the cursor is still after it. Only a
         // fresh field starts a new word.
@@ -357,12 +393,21 @@ public class LipiImeService extends InputMethodService {
         shiftState = 0;
         manualShiftOff = false;
         selectMode = false;
-        detectFieldType(info);
-        editorAction = info.imeOptions & EditorInfo.IME_MASK_ACTION;
-        editorImeOptions = info.imeOptions;
-        editorActionLabel = info.actionLabel == null ? null
-            : info.actionLabel.toString();
-        multiline = (info.inputType & InputType.TYPE_TEXT_FLAG_MULTI_LINE) != 0;
+        if (info != null) {
+            detectFieldType(info);
+            editorAction = info.imeOptions & EditorInfo.IME_MASK_ACTION;
+            editorImeOptions = info.imeOptions;
+            editorActionLabel = info.actionLabel == null ? null
+                : info.actionLabel.toString();
+            multiline = (info.inputType & InputType.TYPE_TEXT_FLAG_MULTI_LINE) != 0;
+        } else {
+            privateField = false;
+            noSuggestionsField = false;
+            editorAction = 0;
+            editorImeOptions = 0;
+            editorActionLabel = null;
+            multiline = false;
+        }
         maybeAutoCap();
         if (root != null) rebuild();
         syncSubtypeToLayout();
@@ -545,22 +590,87 @@ public class LipiImeService extends InputMethodService {
         return d;
     }
 
+    private int withAlpha(int color, int alpha) {
+        return (color & 0x00FFFFFF) | ((alpha & 0xFF) << 24);
+    }
+
     /** Key background with the visual gap as a drawable inset,
      *  so the key VIEW fills its whole cell (v1.9.1 missed
      *  letters: margins left 3dp/4dp dead gaps between keys
-     *  where a tap hit nothing). The drawn key looks exactly
-     *  as before; the touch target is the full cell. */
+     *  where a tap hit nothing). Adds a subtle border for crisp
+     *  Gboard-style key definition. */
     private InsetDrawable keyBackground(int color) {
-        return new InsetDrawable(rounded(color, 7),
+        return keyBackground(color, false);
+    }
+
+    private InsetDrawable keyBackground(int color, boolean pressed) {
+        int fill = pressed ? blendPressed(color) : color;
+        GradientDrawable d = rounded(fill, 7);
+        int strokeColor = theme.dark
+            ? withAlpha(0xFFFFFFFF, pressed ? 0x33 : 0x16)
+            : withAlpha(0xFF000000, pressed ? 0x2E : 0x1A);
+        d.setStroke(Math.max(1, dp(0.75f)), strokeColor);
+        return new InsetDrawable(d,
             dp(1.5f), dp(2), dp(1.5f), dp(2));
+    }
+
+    private int blendPressed(int color) {
+        int r = (color >> 16) & 0xFF;
+        int g = (color >> 8) & 0xFF;
+        int b = color & 0xFF;
+        if (theme.dark) {
+            r = Math.min(255, r + 26);
+            g = Math.min(255, g + 26);
+            b = Math.min(255, b + 26);
+        } else {
+            r = Math.max(0, r - 24);
+            g = Math.max(0, g - 24);
+            b = Math.max(0, b - 24);
+        }
+        return 0xFF000000 | (r << 16) | (g << 8) | b;
+    }
+
+    /** Lightweight key TextView that draws a tiny top-right digit
+     *  hint (or long-press dot) with zero extra ViewGroup overhead. */
+    private static class HintKeyView extends TextView {
+        private final android.graphics.Paint hintPaint =
+            new android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG);
+        private String cornerHint = null;
+        private boolean showDot = false;
+        private final float dp;
+
+        HintKeyView(Context ctx, float density, int hintColor) {
+            super(ctx);
+            this.dp = density;
+            hintPaint.setColor(hintColor);
+            hintPaint.setTextSize(9.5f * density);
+            hintPaint.setTextAlign(android.graphics.Paint.Align.RIGHT);
+        }
+
+        void setHints(String digitHint, boolean dotHint) {
+            this.cornerHint = digitHint;
+            this.showDot = dotHint;
+        }
+
+        @Override protected void onDraw(android.graphics.Canvas canvas) {
+            super.onDraw(canvas);
+            if (cornerHint != null && !cornerHint.isEmpty()) {
+                canvas.drawText(cornerHint, getWidth() - 5.5f * dp,
+                    12.5f * dp, hintPaint);
+            } else if (showDot) {
+                canvas.drawCircle(getWidth() - 6.5f * dp,
+                    8.5f * dp, 1.8f * dp, hintPaint);
+            }
+        }
     }
 
     /** Theme swatch with a contrasting border so a swatch whose colour
      *  matches the background (Deep Green on deep green, white on light)
      *  is still clearly visible. */
-    private GradientDrawable swatchDrawable(int color, float radiusDp) {
+    private GradientDrawable swatchDrawable(int color, float radiusDp, boolean selected) {
         GradientDrawable d = rounded(color, radiusDp);
-        d.setStroke(dp(2), theme.panelText);
+        d.setStroke(dp(selected ? 2.5f : 1.2f),
+            selected ? theme.accent : withAlpha(theme.panelText, 0x55));
         return d;
     }
 
@@ -600,6 +710,49 @@ public class LipiImeService extends InputMethodService {
                     ColorStateList.valueOf(fg));
             }
         }
+    }
+
+    private View oneHandedRail() {
+        LinearLayout rail = new LinearLayout(this);
+        rail.setOrientation(LinearLayout.VERTICAL);
+        rail.setGravity(Gravity.CENTER);
+        rail.setPadding(dp(4), dp(8), dp(4), dp(8));
+
+        TextView expand = new TextView(this);
+        expand.setText("\u21C4");
+        expand.setTextSize(20);
+        expand.setGravity(Gravity.CENTER);
+        expand.setTextColor(theme.specialText);
+        expand.setBackground(rounded(theme.specialBg, 14));
+        expand.setContentDescription("Exit one-handed mode");
+        expand.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) {
+                feedback(v);
+                prefs.setOneHanded(Prefs.ONE_HAND_OFF);
+                rebuild();
+            }
+        });
+        LinearLayout.LayoutParams elp = new LinearLayout.LayoutParams(dp(40), dp(44));
+        elp.bottomMargin = dp(10);
+        rail.addView(expand, elp);
+
+        TextView flip = new TextView(this);
+        flip.setText(oneHandedMode == Prefs.ONE_HAND_LEFT ? "\u203A" : "\u2039");
+        flip.setTextSize(24);
+        flip.setGravity(Gravity.CENTER);
+        flip.setTextColor(theme.specialText);
+        flip.setBackground(rounded(theme.specialBg, 14));
+        flip.setContentDescription("Switch one-handed side");
+        flip.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) {
+                feedback(v);
+                prefs.setOneHanded(oneHandedMode == Prefs.ONE_HAND_LEFT
+                    ? Prefs.ONE_HAND_RIGHT : Prefs.ONE_HAND_LEFT);
+                rebuild();
+            }
+        });
+        rail.addView(flip, new LinearLayout.LayoutParams(dp(40), dp(44)));
+        return rail;
     }
 
     private void rebuild() {
@@ -645,11 +798,27 @@ public class LipiImeService extends InputMethodService {
             case PANEL_TOOLBOX: content = buildToolboxPanel(); break;
             default: content = buildKeyboard(); break;
         }
-        main.addView(content, new LinearLayout.LayoutParams(
-            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-        // v1.9: no fade-in. The 90 ms alpha animation made keys
-        // look dim/late on every panel/layout change and competed
-        // with the first taps (perceived typing lag).
+        if (oneHandedMode != Prefs.ONE_HAND_OFF
+                && (panel == PANEL_NONE || panel == PANEL_SYMBOLS)) {
+            LinearLayout docked = new LinearLayout(this);
+            docked.setOrientation(LinearLayout.HORIZONTAL);
+            if (oneHandedMode == Prefs.ONE_HAND_RIGHT) {
+                docked.addView(oneHandedRail(), new LinearLayout.LayoutParams(
+                    dp(54), ViewGroup.LayoutParams.MATCH_PARENT));
+                docked.addView(content, new LinearLayout.LayoutParams(
+                    0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+            } else {
+                docked.addView(content, new LinearLayout.LayoutParams(
+                    0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+                docked.addView(oneHandedRail(), new LinearLayout.LayoutParams(
+                    dp(54), ViewGroup.LayoutParams.MATCH_PARENT));
+            }
+            main.addView(docked, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        } else {
+            main.addView(content, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        }
 
         root.addView(main, new FrameLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
@@ -658,9 +827,10 @@ public class LipiImeService extends InputMethodService {
         keyPopup = new TextView(this);
         keyPopup.setGravity(Gravity.CENTER);
         keyPopup.setTextSize(27);
+        keyPopup.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
         keyPopup.setSingleLine(true);
-        GradientDrawable bubble = rounded(theme.keyBg, 14);
-        bubble.setStroke(dp(1), theme.specialBg);
+        GradientDrawable bubble = rounded(theme.keyBg, 16);
+        bubble.setStroke(dp(1.2f), withAlpha(theme.accent, 0x66));
         keyPopup.setBackground(bubble);
         keyPopup.setTextColor(theme.keyText);
         keyPopup.setElevation(dp(8));
@@ -734,6 +904,7 @@ public class LipiImeService extends InputMethodService {
             @Override public void onClick(View v) {
                 feedback(v);
                 panel = (panel == targetPanel) ? PANEL_NONE : targetPanel;
+                if (panel != PANEL_EMOJI) emojiSearchActive = false;
                 rebuild();
             }
         });
@@ -757,8 +928,15 @@ public class LipiImeService extends InputMethodService {
             return nextCandidates;
         }
         if (Prefs.isBanglaDirect(layout)) {
-            List<String> out = SuggestionStrip.banglaCandidates(
-                banglaWord.toString(), smart, smartOn);
+            String bn = banglaWord.toString();
+            String shortcut = (privateField || noSuggestionsField)
+                ? null : TextShortcuts.find(shortcutsCache, bn);
+            // v1.2.0: literal typed word keeps a visible slot
+            // beside the shortcut expansion.
+            List<String> out = SuggestionStrip
+                .prependShortcutKeepingLiteral(shortcut,
+                    SuggestionStrip.banglaCandidates(bn, smart, smartOn),
+                    bn);
             if (!out.isEmpty()) {
                 candidateKind = CAND_BANGLA;
                 return out;
@@ -795,11 +973,26 @@ public class LipiImeService extends InputMethodService {
                 // 3 Bengali candidates + roman keep-option (v1.4;
                 // v1.3 roman replaced the 3rd Bengali candidate).
                 for (int i = 0; i < 4; i++) {
+                    if (i > 0) {
+                        View div = new View(this);
+                        div.setBackgroundColor(withAlpha(theme.toolbarText, 0x22));
+                        LinearLayout.LayoutParams dlp =
+                            new LinearLayout.LayoutParams(Math.max(1, dp(0.75f)), dp(20));
+                        dlp.gravity = Gravity.CENTER_VERTICAL;
+                        toolbar.addView(div, dlp);
+                    }
                     final int index = i;
                     TextView chip = new TextView(this);
-                    chip.setTextSize(17);
+                    chip.setTextSize(i == 0 ? 16.5f : 16f);
+                    if (i == 0) {
+                        chip.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
+                        chip.setBackground(new InsetDrawable(
+                            rounded(withAlpha(theme.specialBg, theme.dark ? 0xA8 : 0x80), 10),
+                            dp(3), dp(6), dp(3), dp(6)));
+                    }
                     chip.setGravity(Gravity.CENTER);
                     chip.setSingleLine(true);
+                    chip.setPadding(dp(4), 0, dp(4), 0);
                     // v1.9: a long gibberish word ellipsizes inside
                     // its chip instead of overflowing the strip.
                     chip.setEllipsize(TextUtils.TruncateAt.END);
@@ -875,6 +1068,7 @@ public class LipiImeService extends InputMethodService {
         String cacheKey = layout + "|" + word + "|" + learnedForKey
             + "|" + smart.isLoaded() + "|" + EnglishWords.isLoaded()
             + "|" + learnedEnglishCache.size()
+            + "|" + shortcutsCache.size()
             + "|" + smartOn + "|" + autoCorrectOn
             + "|" + privateField + "|" + noSuggestionsField;
         if (cacheKey.equals(stripCacheKey) && stripCacheValue != null) {
@@ -886,6 +1080,16 @@ public class LipiImeService extends InputMethodService {
         return result;
     }
 
+    private List<String> prependShortcut(String word, List<String> base) {
+        if (privateField || noSuggestionsField) return base;
+        String expansion = TextShortcuts.find(shortcutsCache, word);
+        if (expansion == null) return base;
+        // v1.2.0: the literal/roman keep-option must stay visible
+        // in the 4-chip strip beside the expansion.
+        return SuggestionStrip.prependShortcutKeepingLiteral(
+            expansion, base, word);
+    }
+
     private List<String> computeSuggestions(String word,
             String learnedForKey) {
         if (layout == Prefs.LAYOUT_ENGLISH) {
@@ -895,7 +1099,7 @@ public class LipiImeService extends InputMethodService {
             // returns null for noSuggestionsField).
             List<String> out = new ArrayList<String>();
             if (!smartOn || privateField || noSuggestionsField) {
-                return out;
+                return prependShortcut(word, out);
             }
             // v1.9: contraction leads the strip (cant -> can't
             // first, typed form second to tap back).
@@ -910,17 +1114,17 @@ public class LipiImeService extends InputMethodService {
                 String cased = applyShiftCase(word, s);
                 if (!out.contains(cased)) out.add(cased);
             }
-            return out;
+            return prependShortcut(word, out);
         }
         int mode = layout == Prefs.LAYOUT_AVRO
             ? Transliteration.MODE_AVRO : Transliteration.MODE_GOOGLE;
         String learned = learnedForKey;
         // v1.4: strip logic lives in SuggestionStrip (unit-tested
         // through a simulated editor with the user's examples).
-        return SuggestionStrip.phoneticCandidates(
+        return prependShortcut(word, SuggestionStrip.phoneticCandidates(
             word, mode, learned, smart, smartOn && !privateField,
             autoCorrectOn && layout == Prefs.LAYOUT_GOOGLE
-                && !privateField && !noSuggestionsField);
+                && !privateField && !noSuggestionsField));
     }
 
     /** Learn prev->next on this phone only; never private fields. */
@@ -1053,6 +1257,10 @@ public class LipiImeService extends InputMethodService {
         KeyDef icon(int res) { this.iconRes = res; this.label = ""; return this; }
     }
 
+    private int scaledDp(int baseDp) {
+        return Math.max(dp(30), Math.round(dp(baseDp) * Prefs.heightScale(keyboardHeightLevel)));
+    }
+
     private LinearLayout keyRow(List<KeyDef> keys) {
         return keyRow(keys, 50);
     }
@@ -1060,6 +1268,7 @@ public class LipiImeService extends InputMethodService {
     private LinearLayout keyRow(List<KeyDef> keys, int heightDp) {
         LinearLayout row = new LinearLayout(this);
         row.setOrientation(LinearLayout.HORIZONTAL);
+        int rowHeightPx = scaledDp(heightDp);
         // v1.9.1 missed letters: key views fill their whole
         // cell with NO margins (the visual gap is a background
         // inset, see keyBackground). Before, 1.5dp side + 2dp
@@ -1097,7 +1306,7 @@ public class LipiImeService extends InputMethodService {
                     }
                 });
                 row.addView(spacer,
-                    new LinearLayout.LayoutParams(0, dp(heightDp), k.weight));
+                    new LinearLayout.LayoutParams(0, rowHeightPx, k.weight));
                 continue;
             }
             View tv = makeKey(k);
@@ -1109,13 +1318,13 @@ public class LipiImeService extends InputMethodService {
                 shiftDef = k;
             }
             row.addView(tv,
-                new LinearLayout.LayoutParams(0, dp(heightDp), k.weight));
+                new LinearLayout.LayoutParams(0, rowHeightPx, k.weight));
         }
         return row;
     }
 
     private View makeKey(final KeyDef k) {
-        int bg, fg;
+        final int bg, fg;
         switch (k.style) {
             case STYLE_SPECIAL: bg = theme.specialBg; fg = theme.specialText; break;
             case STYLE_SPACE: bg = theme.spaceBg; fg = theme.spaceText; break;
@@ -1138,12 +1347,21 @@ public class LipiImeService extends InputMethodService {
             iv.setContentDescription(k.action);
             tv = iv;
         } else {
-            TextView text = new TextView(this);
+            HintKeyView text = new HintKeyView(this, density,
+                withAlpha(fg, theme.dark ? 0x99 : 0x7A));
             text.setText(k.label);
             text.setGravity(Gravity.CENTER);
             text.setSingleLine(true);
             text.setBackground(keyBackground(bg));
             text.setTextColor(fg);
+            if (keyHintsOn && !k.action.equals("space")) {
+                String dHint = (!numberRowOn && k.longDigit != null) ? k.longDigit : null;
+                boolean dot = (dHint == null) && k.alternates != null
+                    && k.alternates.length > 0
+                    && (k.action.equals("bangla") || k.action.equals("direct")
+                        || (k.action.equals("letter") && layout == Prefs.LAYOUT_AVRO));
+                text.setHints(dHint, dot);
+            }
             boolean bengaliLabel = k.label.length() > 0
                 && k.label.charAt(0) >= '\u0980'
                 && k.label.charAt(0) <= '\u09FF';
@@ -1182,6 +1400,9 @@ public class LipiImeService extends InputMethodService {
                         if (decision == KeyTouchLogic.NONE
                                 && !waitForUp) return true;
                         if (firstPointer) {
+                            int pressBg = (k.action.equals("shift") && shiftState > 0)
+                                ? theme.accent : bg;
+                            v.setBackground(keyBackground(pressBg, true));
                             downX = e.getX(e.getActionIndex());
                             downY = e.getY(e.getActionIndex());
                             swipeSteps = 0;
@@ -1249,6 +1470,12 @@ public class LipiImeService extends InputMethodService {
                             longPress = new Runnable() {
                                 @Override public void run() {
                                     touch.markLongFired();
+                                    if (emojiSearchActive
+                                            && panel == PANEL_EMOJI) {
+                                        // Stay in emoji search; exit
+                                        // search to switch layouts.
+                                        return;
+                                    }
                                     if (spaceKey) showLayoutList();
                                     else showChangeKeyboardDialog();
                                 }
@@ -1268,7 +1495,12 @@ public class LipiImeService extends InputMethodService {
                         return true;
                     }
                     case MotionEvent.ACTION_MOVE: {
-                        if (k.action.equals("space")) {
+                        if (k.action.equals("space")
+                                && emojiSearchActive
+                                && panel == PANEL_EMOJI) {
+                            // Emoji search: space swipe must never
+                            // move the host editor cursor.
+                        } else if (k.action.equals("space")) {
                             int idx = e.findPointerIndex(pointerId);
                             if (idx < 0) idx = 0;
                             int steps = (int) ((e.getX(idx) - downX)
@@ -1333,6 +1565,9 @@ public class LipiImeService extends InputMethodService {
                     case MotionEvent.ACTION_CANCEL: {
                         int decision = touch.onEvent(masked, pointerId);
                         if (touch.activeCount() == 0) {
+                            int restBg = (k.action.equals("shift") && shiftState > 0)
+                                ? theme.accent : bg;
+                            v.setBackground(keyBackground(restBg, false));
                             hideKeyPopup();
                             if (longPress != null) {
                                 handler.removeCallbacks(longPress);
@@ -1526,6 +1761,18 @@ public class LipiImeService extends InputMethodService {
     }
 
     private void onAlternate(KeyDef k, String alt) {
+        if (emojiSearchActive && panel == PANEL_EMOJI) {
+            // Replace the base character inside the search query
+            // only; the host editor is never touched.
+            int del = Math.min(emojiQueryLastAppend,
+                emojiQuery.length());
+            if (del > 0) {
+                emojiQuery = emojiQuery.substring(
+                    0, emojiQuery.length() - del);
+            }
+            appendEmojiQuery(alt);
+            return;
+        }
         // The base character already committed on touch down (v1.2 speed),
         // so a long-press alternate replaces it instead of appending.
         if (k.action.equals("direct")) {
@@ -1542,14 +1789,21 @@ public class LipiImeService extends InputMethodService {
             if (ic != null && lastBanglaCommitLength > 0) {
                 ic.deleteSurroundingText(lastBanglaCommitLength, 0);
                 noteEdit(lastBanglaCommitLength, "");
+                if (banglaWord.length() >= lastBanglaCommitLength) {
+                    banglaWord.setLength(banglaWord.length() - lastBanglaCommitLength);
+                } else {
+                    banglaWord.setLength(0);
+                }
             }
             commitDirect(alt);
+            banglaWord.append(alt);
             lastBanglaCommitLength = alt.length();
         } else if (k.action.equals("punct")) {
             InputConnection ic = getCurrentInputConnection();
+            int delLen = (k.value != null && !k.value.isEmpty()) ? k.value.length() : 1;
             if (ic != null) {
-                ic.deleteSurroundingText(1, 0);
-                noteEdit(1, "");
+                ic.deleteSurroundingText(delLen, 0);
+                noteEdit(delLen, "");
             }
             commitDirect(alt);
         } else if (k.action.equals("letter")
@@ -1714,8 +1968,18 @@ public class LipiImeService extends InputMethodService {
             // Bangla digits in Bengali Phonetic / Avro অভ্র).
             // Digit wins over accent alternates on e/i/o/u.
             if (letters.equals("qwertyuiop")) {
-                k.digit(Prefs.topRowDigit(layout, i));
-                k.alternates = null;
+                String d = Prefs.topRowDigit(layout, i);
+                if (layout == Prefs.LAYOUT_AVRO && k.alternates != null
+                        && k.alternates.length > 0) {
+                    String[] merged = new String[k.alternates.length + 1];
+                    merged[0] = d;
+                    System.arraycopy(k.alternates, 0, merged, 1, k.alternates.length);
+                    k.alternates = merged;
+                    k.longDigit = null;
+                } else {
+                    k.digit(d);
+                    k.alternates = null;
+                }
             }
             keys.add(k);
         }
@@ -1957,6 +2221,7 @@ public class LipiImeService extends InputMethodService {
         LinearLayout grid = new LinearLayout(this);
         grid.setOrientation(LinearLayout.VERTICAL);
         grid.setPadding(dp(6), dp(2), dp(6), dp(6));
+        boolean dark = systemDark();
         for (int rowStart = 0; rowStart < Themes.NAMES.length;
                 rowStart += 3) {
             LinearLayout row = new LinearLayout(this);
@@ -1964,20 +2229,46 @@ public class LipiImeService extends InputMethodService {
             for (int i = rowStart;
                     i < Math.min(rowStart + 3, Themes.NAMES.length); i++) {
                 final int target = i;
+                final boolean sel = i == prefs.theme();
+                Themes.Theme preview = Themes.resolve(i, dark);
                 LinearLayout card = new LinearLayout(this);
                 card.setOrientation(LinearLayout.VERTICAL);
                 card.setGravity(Gravity.CENTER);
                 card.setPadding(dp(6), dp(8), dp(6), dp(8));
-                if (i == prefs.theme()) {
+                if (sel) {
                     card.setBackground(rounded(theme.specialBg, 14));
                 }
-                TextView swatch = new TextView(this);
-                swatch.setText(i == prefs.theme() ? "\u2713" : "");
-                swatch.setGravity(Gravity.CENTER);
-                swatch.setTextSize(20);
-                swatch.setTextColor(Themes.swatchCheck(i));
-                swatch.setBackground(swatchDrawable(Themes.swatch(i), 16));
-                card.addView(swatch, new LinearLayout.LayoutParams(
+                FrameLayout swatchBox = new FrameLayout(this);
+                swatchBox.setBackground(swatchDrawable(Themes.swatch(i, dark), 14, sel));
+                LinearLayout dots = new LinearLayout(this);
+                dots.setOrientation(LinearLayout.HORIZONTAL);
+                dots.setGravity(Gravity.CENTER);
+                View dKey = new View(this);
+                dKey.setBackground(rounded(preview.keyBg, 3));
+                LinearLayout.LayoutParams d1 = new LinearLayout.LayoutParams(dp(16), dp(9));
+                d1.rightMargin = dp(3);
+                dots.addView(dKey, d1);
+                View dAcc = new View(this);
+                dAcc.setBackground(rounded(preview.accent, 3));
+                dots.addView(dAcc, new LinearLayout.LayoutParams(dp(16), dp(9)));
+                FrameLayout.LayoutParams dlp = new FrameLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+                dlp.gravity = Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL;
+                dlp.bottomMargin = dp(6);
+                swatchBox.addView(dots, dlp);
+                if (sel) {
+                    TextView tick = new TextView(this);
+                    tick.setText("\u2713");
+                    tick.setTextSize(17);
+                    tick.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
+                    tick.setTextColor(Themes.swatchCheck(i, dark));
+                    FrameLayout.LayoutParams tlp = new FrameLayout.LayoutParams(
+                        ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+                    tlp.gravity = Gravity.TOP | Gravity.CENTER_HORIZONTAL;
+                    tlp.topMargin = dp(4);
+                    swatchBox.addView(tick, tlp);
+                }
+                card.addView(swatchBox, new LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT, dp(52)));
                 TextView name = new TextView(this);
                 name.setText(Themes.NAMES[i]);
@@ -2098,6 +2389,9 @@ public class LipiImeService extends InputMethodService {
                     @Override public void onClick(View v) {
                         feedback(v);
                         panel = target;
+                        if (panel != PANEL_EMOJI) {
+                            emojiSearchActive = false;
+                        }
                         rebuild();
                     }
                 });
@@ -2111,40 +2405,103 @@ public class LipiImeService extends InputMethodService {
         return panelView;
     }
 
+    private View pillSwitch(boolean checked) {
+        FrameLayout track = new FrameLayout(this);
+        track.setBackground(rounded(
+            checked ? theme.accent : withAlpha(theme.panelText, 0x2E), 14));
+        View thumb = new View(this);
+        thumb.setBackground(rounded(
+            checked ? theme.accentText : (theme.dark ? 0xFFE6E6E6 : 0xFFFFFFFF), 10));
+        FrameLayout.LayoutParams tlp = new FrameLayout.LayoutParams(dp(18), dp(18));
+        tlp.gravity = Gravity.CENTER_VERTICAL | (checked ? Gravity.END : Gravity.START);
+        tlp.setMargins(dp(3), 0, dp(3), 0);
+        track.addView(thumb, tlp);
+        track.setLayoutParams(new LinearLayout.LayoutParams(dp(44), dp(24)));
+        return track;
+    }
+
+    private View choiceRow(String label, String valueLabel, final Runnable onTap) {
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setPadding(dp(14), dp(11), dp(14), dp(11));
+        TextView name = new TextView(this);
+        name.setText(label);
+        name.setTextSize(16);
+        name.setTextColor(theme.panelText);
+        row.addView(name, new LinearLayout.LayoutParams(0,
+            ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        TextView chip = new TextView(this);
+        chip.setText(valueLabel);
+        chip.setTextSize(13.5f);
+        chip.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
+        chip.setTextColor(theme.specialText);
+        chip.setBackground(rounded(theme.specialBg, 10));
+        chip.setPadding(dp(12), dp(5), dp(12), dp(5));
+        row.addView(chip);
+        row.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) {
+                feedback(v);
+                onTap.run();
+                rebuild();
+            }
+        });
+        return row;
+    }
+
     private View buildSettingsPanel() {
         LinearLayout panelView = new LinearLayout(this);
         panelView.setOrientation(LinearLayout.VERTICAL);
         panelView.addView(panelHeader("Settings · সেটিংস"));
-        panelView.addView(settingRow("Key sound", prefs.sound(), new Runnable() {
-            @Override public void run() { prefs.setSound(!prefs.sound()); }
+        ScrollView scroll = new ScrollView(this);
+        LinearLayout list = new LinearLayout(this);
+        list.setOrientation(LinearLayout.VERTICAL);
+        list.addView(choiceRow("Keyboard height",
+            Prefs.HEIGHT_NAMES[prefs.keyboardHeight()], new Runnable() {
+                @Override public void run() {
+                    prefs.setKeyboardHeight((prefs.keyboardHeight() + 1) % 3);
+                }
+            }));
+        list.addView(choiceRow("One-handed mode",
+            Prefs.ONE_HAND_NAMES[prefs.oneHanded()], new Runnable() {
+                @Override public void run() {
+                    prefs.setOneHanded((prefs.oneHanded() + 1) % 3);
+                }
+            }));
+        list.addView(settingRow("Key hints", prefs.showKeyHints(), new Runnable() {
+            @Override public void run() { prefs.setShowKeyHints(!prefs.showKeyHints()); }
         }));
-        panelView.addView(settingRow("Vibration", prefs.vibration(), new Runnable() {
-            @Override public void run() { prefs.setVibration(!prefs.vibration()); }
-        }));
-        panelView.addView(settingRow("Auto-capitalise", prefs.autoCap(), new Runnable() {
-            @Override public void run() { prefs.setAutoCap(!prefs.autoCap()); }
-        }));
-        panelView.addView(settingRow("Double-space for period", prefs.doubleSpacePeriod(), new Runnable() {
-            @Override public void run() { prefs.setDoubleSpacePeriod(!prefs.doubleSpacePeriod()); }
-        }));
-        panelView.addView(settingRow("Number row", prefs.numberRow(), new Runnable() {
+        list.addView(settingRow("Number row", prefs.numberRow(), new Runnable() {
             @Override public void run() { prefs.setNumberRow(!prefs.numberRow()); }
         }));
-        panelView.addView(settingRow("Smart suggestions", prefs.smartSuggestions(), new Runnable() {
+        list.addView(settingRow("Vibration", prefs.vibration(), new Runnable() {
+            @Override public void run() { prefs.setVibration(!prefs.vibration()); }
+        }));
+        list.addView(settingRow("Key sound", prefs.sound(), new Runnable() {
+            @Override public void run() { prefs.setSound(!prefs.sound()); }
+        }));
+        list.addView(settingRow("Auto-capitalise", prefs.autoCap(), new Runnable() {
+            @Override public void run() { prefs.setAutoCap(!prefs.autoCap()); }
+        }));
+        list.addView(settingRow("Double-space for period", prefs.doubleSpacePeriod(), new Runnable() {
+            @Override public void run() { prefs.setDoubleSpacePeriod(!prefs.doubleSpacePeriod()); }
+        }));
+        list.addView(settingRow("Smart suggestions", prefs.smartSuggestions(), new Runnable() {
             @Override public void run() { prefs.setSmartSuggestions(!prefs.smartSuggestions()); }
         }));
-        panelView.addView(settingRow("Next-word suggestions", prefs.nextWord(), new Runnable() {
+        list.addView(settingRow("Next-word suggestions", prefs.nextWord(), new Runnable() {
             @Override public void run() { prefs.setNextWord(!prefs.nextWord()); }
         }));
-        panelView.addView(settingRow("Auto-correct", prefs.autoCorrect(), new Runnable() {
+        list.addView(settingRow("Auto-correct", prefs.autoCorrect(), new Runnable() {
             @Override public void run() { prefs.setAutoCorrect(!prefs.autoCorrect()); }
         }));
         TextView open = new TextView(this);
         open.setText("Open Lipi app");
-        open.setTextSize(16);
+        open.setTextSize(15.5f);
+        open.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
         open.setGravity(Gravity.CENTER);
         open.setTextColor(theme.accentText);
-        open.setBackground(rounded(theme.accent, 12));
+        open.setBackground(rounded(theme.accent, 14));
         open.setPadding(dp(12), dp(12), dp(12), dp(12));
         open.setOnClickListener(new View.OnClickListener() {
             @Override public void onClick(View v) {
@@ -2156,8 +2513,11 @@ public class LipiImeService extends InputMethodService {
         });
         LinearLayout.LayoutParams olp = new LinearLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        olp.setMargins(dp(10), dp(10), dp(10), dp(6));
-        panelView.addView(open, olp);
+        olp.setMargins(dp(10), dp(10), dp(10), dp(8));
+        list.addView(open, olp);
+        scroll.addView(list);
+        panelView.addView(scroll, new LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, dp(216)));
         return panelView;
     }
 
@@ -2172,14 +2532,7 @@ public class LipiImeService extends InputMethodService {
         name.setTextColor(theme.panelText);
         row.addView(name, new LinearLayout.LayoutParams(0,
             ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-        TextView state = new TextView(this);
-        state.setText(value ? "ON" : "OFF");
-        state.setTextSize(14);
-        state.setGravity(Gravity.CENTER);
-        state.setTextColor(value ? theme.accentText : theme.specialText);
-        state.setBackground(rounded(value ? theme.accent : theme.specialBg, 12));
-        state.setPadding(dp(14), dp(5), dp(14), dp(5));
-        row.addView(state);
+        row.addView(pillSwitch(value));
         row.setOnClickListener(new View.OnClickListener() {
             @Override public void onClick(View v) {
                 feedback(v);
@@ -2190,60 +2543,220 @@ public class LipiImeService extends InputMethodService {
         return row;
     }
 
+    /** Emoji panel (v1.2.0): categories, quick tags, and a real
+     *  free-text search field. Tapping the field opens Lipi's own
+     *  keys under the results; typing filters the grid offline
+     *  (English, Bangla, or roman phonetic spelling) and never
+     *  touches the host editor. Clear (✕) empties the query;
+     *  ← Emoji / Done returns to browsing with the query kept. */
     private View buildEmojiPanel() {
         LinearLayout panelView = new LinearLayout(this);
         panelView.setOrientation(LinearLayout.VERTICAL);
-        LinearLayout tabs = new LinearLayout(this);
-        tabs.setOrientation(LinearLayout.HORIZONTAL);
-        // v1.9 visible back button (also keeps ABC bottom key).
-        TextView emojiBack = new TextView(this);
-        emojiBack.setText(Prefs.toolboxBackLabel(layout));
-        emojiBack.setTextSize(14);
-        emojiBack.setGravity(Gravity.CENTER);
-        emojiBack.setTextColor(theme.specialText);
-        emojiBack.setBackground(rounded(theme.specialBg, 10));
-        emojiBack.setOnClickListener(new View.OnClickListener() {
-            @Override public void onClick(View v) {
-                feedback(v);
-                panel = PANEL_NONE;
-                rebuild();
-            }
-        });
-        tabs.addView(emojiBack,
-            new LinearLayout.LayoutParams(0, dp(42), 1.4f));
-        for (int i = 0; i < EmojiData.CATEGORY_ICONS.length; i++) {
-            final int cat = i;
-            TextView tab = new TextView(this);
-            tab.setText(EmojiData.CATEGORY_ICONS[i]);
-            tab.setTextSize(17);
-            tab.setGravity(Gravity.CENTER);
-            if (i == emojiCategory) tab.setBackground(rounded(theme.specialBg, 10));
-            tab.setOnClickListener(new View.OnClickListener() {
+        if (!emojiSearchActive) {
+            LinearLayout tabs = new LinearLayout(this);
+            tabs.setOrientation(LinearLayout.HORIZONTAL);
+            // v1.9 visible back button (also keeps ABC bottom key).
+            TextView emojiBack = new TextView(this);
+            emojiBack.setText(Prefs.toolboxBackLabel(layout));
+            emojiBack.setTextSize(14);
+            emojiBack.setGravity(Gravity.CENTER);
+            emojiBack.setTextColor(theme.specialText);
+            emojiBack.setBackground(rounded(theme.specialBg, 10));
+            emojiBack.setOnClickListener(new View.OnClickListener() {
                 @Override public void onClick(View v) {
                     feedback(v);
-                    emojiCategory = cat;
+                    panel = PANEL_NONE;
+                    emojiSearchActive = false;
                     rebuild();
                 }
             });
-            tabs.addView(tab, new LinearLayout.LayoutParams(0, dp(42), 1f));
+            tabs.addView(emojiBack,
+                new LinearLayout.LayoutParams(0, dp(42), 1.4f));
+            for (int i = 0; i < EmojiData.CATEGORY_ICONS.length; i++) {
+                final int cat = i;
+                TextView tab = new TextView(this);
+                tab.setText(EmojiData.CATEGORY_ICONS[i]);
+                tab.setTextSize(17);
+                tab.setGravity(Gravity.CENTER);
+                if (i == emojiCategory && emojiQuery.isEmpty()) {
+                    tab.setBackground(rounded(theme.specialBg, 10));
+                }
+                tab.setOnClickListener(new View.OnClickListener() {
+                    @Override public void onClick(View v) {
+                        feedback(v);
+                        emojiQuery = "";
+                        emojiCategory = cat;
+                        rebuild();
+                    }
+                });
+                tabs.addView(tab, new LinearLayout.LayoutParams(0, dp(42), 1f));
+            }
+            panelView.addView(tabs);
         }
-        panelView.addView(tabs);
 
-        String data = emojiCategory == 0 ? prefs.recentEmoji()
-            : EmojiData.CATEGORIES[emojiCategory];
+        panelView.addView(emojiSearchBar());
+
+        if (!emojiSearchActive) {
+            // Quick-filter tags (offline bilingual EmojiSearch)
+            android.widget.HorizontalScrollView tagScroll =
+                new android.widget.HorizontalScrollView(this);
+            tagScroll.setHorizontalScrollBarEnabled(false);
+            LinearLayout tagBar = new LinearLayout(this);
+            tagBar.setOrientation(LinearLayout.HORIZONTAL);
+            tagBar.setPadding(dp(6), dp(3), dp(6), dp(3));
+            for (final String tag : EmojiSearch.QUICK_TAGS) {
+                boolean active = tag.equals(emojiQuery);
+                TextView chip = new TextView(this);
+                chip.setText(tag);
+                chip.setTextSize(12);
+                chip.setTextColor(active ? theme.accentText : theme.panelText);
+                chip.setBackground(rounded(active ? theme.accent : theme.specialBg, 12));
+                chip.setPadding(dp(10), dp(4), dp(10), dp(4));
+                chip.setOnClickListener(new View.OnClickListener() {
+                    @Override public void onClick(View v) {
+                        feedback(v);
+                        emojiQuery = tag.equals(emojiQuery) ? "" : tag;
+                        rebuild();
+                    }
+                });
+                LinearLayout.LayoutParams tlp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+                tlp.rightMargin = dp(5);
+                tagBar.addView(chip, tlp);
+            }
+            tagScroll.addView(tagBar);
+            panelView.addView(tagScroll);
+        }
+
         ScrollView scroll = new ScrollView(this);
-        LinearLayout grid = new LinearLayout(this);
-        grid.setOrientation(LinearLayout.VERTICAL);
-        if (data == null || data.trim().isEmpty()) {
-            TextView empty = panelTitle("No recent emoji yet");
-            grid.addView(empty);
+        emojiGridBox = new LinearLayout(this);
+        emojiGridBox.setOrientation(LinearLayout.VERTICAL);
+        fillEmojiGrid(emojiGridBox);
+        scroll.addView(emojiGridBox);
+        int gridDp = emojiSearchActive
+            ? (Prefs.isBanglaDirect(layout) ? 88 : 104) : 132;
+        panelView.addView(scroll, new LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, dp(gridDp)));
+
+        if (emojiSearchActive) {
+            panelView.addView(emojiSearchKeyboard());
         } else {
-            String[] emojis = data.trim().split(" ");
-            int perRow = 8;
-            for (int i = 0; i < emojis.length; i += perRow) {
-                LinearLayout row = new LinearLayout(this);
-                row.setOrientation(LinearLayout.HORIZONTAL);
-                for (int j = i; j < Math.min(i + perRow, emojis.length); j++) {
+            List<KeyDef> bottom = new ArrayList<KeyDef>();
+            bottom.add(new KeyDef(Prefs.returnKeyLabel(layout),
+                "abc", null, 1.35f, STYLE_SPECIAL));
+            bottom.add(new KeyDef("🌐", "globe", null, 0.95f, STYLE_SPECIAL));
+            bottom.add(new KeyDef(Prefs.LAYOUT_SPACE_LABELS[layout], "space", null, 4.1f, STYLE_SPACE));
+            bottom.add(new KeyDef("⌫", "back", null, 1.2f, STYLE_SPECIAL).icon(R.drawable.ic_backspace));
+            bottom.add(enterKey(1.35f));
+            panelView.addView(keyRow(bottom));
+        }
+        return panelView;
+    }
+
+    /** Search field row: 🔍 query (or placeholder) + ✕ clear. */
+    private View emojiSearchBar() {
+        LinearLayout bar = new LinearLayout(this);
+        bar.setOrientation(LinearLayout.HORIZONTAL);
+        bar.setGravity(Gravity.CENTER_VERTICAL);
+        bar.setPadding(dp(6), dp(4), dp(6), dp(2));
+        emojiSearchField = new TextView(this);
+        emojiSearchField.setTextSize(15);
+        emojiSearchField.setSingleLine(true);
+        emojiSearchField.setEllipsize(TextUtils.TruncateAt.START);
+        emojiSearchField.setGravity(Gravity.CENTER_VERTICAL);
+        emojiSearchField.setPadding(dp(12), 0, dp(8), 0);
+        GradientDrawable fieldBg = rounded(theme.keyBg, 12);
+        if (emojiSearchActive) {
+            fieldBg.setStroke(dp(1.5f), theme.accent);
+        }
+        emojiSearchField.setBackground(fieldBg);
+        emojiSearchField.setContentDescription("Search emoji");
+        emojiSearchField.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) {
+                if (!emojiSearchActive) {
+                    feedback(v);
+                    emojiSearchActive = true;
+                    rebuild();
+                }
+            }
+        });
+        bar.addView(emojiSearchField,
+            new LinearLayout.LayoutParams(0, dp(40), 1f));
+        emojiClearBtn = new TextView(this);
+        emojiClearBtn.setText("✕");
+        emojiClearBtn.setTextSize(16);
+        emojiClearBtn.setGravity(Gravity.CENTER);
+        emojiClearBtn.setTextColor(theme.specialText);
+        emojiClearBtn.setBackground(rounded(theme.specialBg, 12));
+        emojiClearBtn.setContentDescription("Clear emoji search");
+        emojiClearBtn.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) {
+                feedback(v);
+                emojiQuery = "";
+                emojiQueryLastAppend = 0;
+                if (emojiSearchActive) {
+                    refreshEmojiSearch();
+                } else {
+                    rebuild();
+                }
+            }
+        });
+        LinearLayout.LayoutParams clp =
+            new LinearLayout.LayoutParams(dp(44), dp(40));
+        clp.leftMargin = dp(6);
+        bar.addView(emojiClearBtn, clp);
+        updateEmojiSearchField();
+        return bar;
+    }
+
+    private void updateEmojiSearchField() {
+        if (emojiSearchField == null) return;
+        if (emojiQuery.isEmpty()) {
+            emojiSearchField.setText(
+                "🔍  Search emoji · ইমোজি খুঁজুন");
+            emojiSearchField.setTextColor(
+                withAlpha(theme.keyText, 0x99));
+        } else {
+            emojiSearchField.setText("🔍  " + emojiQuery
+                + (emojiSearchActive ? "▏" : ""));
+            emojiSearchField.setTextColor(theme.keyText);
+        }
+        if (emojiClearBtn != null) {
+            emojiClearBtn.setVisibility(emojiQuery.isEmpty()
+                ? View.GONE : View.VISIBLE);
+        }
+    }
+
+    /** Fill the grid for the current query / category / recents. */
+    private void fillEmojiGrid(LinearLayout grid) {
+        String data;
+        if (!emojiQuery.trim().isEmpty()) {
+            List<String> found =
+                EmojiSearch.searchFreeText(emojiQuery, 64);
+            StringBuilder sb = new StringBuilder();
+            for (String e : found) {
+                if (sb.length() > 0) sb.append(' ');
+                sb.append(e);
+            }
+            data = sb.toString();
+        } else {
+            data = emojiCategory == 0 ? prefs.recentEmoji()
+                : EmojiData.CATEGORIES[emojiCategory];
+        }
+        if (data == null || data.trim().isEmpty()) {
+            TextView empty = panelTitle(!emojiQuery.trim().isEmpty()
+                ? "No emoji match for " + emojiQuery.trim()
+                : "No recent emoji yet");
+            grid.addView(empty);
+            return;
+        }
+        String[] emojis = data.trim().split(" ");
+        int perRow = 8;
+        for (int i = 0; i < emojis.length; i += perRow) {
+            LinearLayout row = new LinearLayout(this);
+            row.setOrientation(LinearLayout.HORIZONTAL);
+            for (int j = i; j < i + perRow; j++) {
+                if (j < emojis.length) {
                     final String emoji = emojis[j];
                     TextView tv = new TextView(this);
                     tv.setText(emoji);
@@ -2257,24 +2770,129 @@ public class LipiImeService extends InputMethodService {
                             prefs.addRecentEmoji(emoji);
                         }
                     });
-                    row.addView(tv, new LinearLayout.LayoutParams(0, dp(46), 1f));
+                    row.addView(tv, new LinearLayout.LayoutParams(0, dp(44), 1f));
+                } else {
+                    row.addView(new View(this), new LinearLayout.LayoutParams(0, dp(44), 1f));
                 }
-                grid.addView(row);
             }
+            grid.addView(row);
         }
-        scroll.addView(grid);
-        panelView.addView(scroll, new LinearLayout.LayoutParams(
-            ViewGroup.LayoutParams.MATCH_PARENT, dp(184)));
+    }
 
+    /** In-place refresh while typing a search: only the field
+     *  text and grid change — the keys under the finger are
+     *  never rebuilt mid-touch. */
+    private void refreshEmojiSearch() {
+        updateEmojiSearchField();
+        if (emojiGridBox != null) {
+            emojiGridBox.removeAllViews();
+            fillEmojiGrid(emojiGridBox);
+        }
+    }
+
+    /** Lipi's own keys for typing the search query, in the
+     *  current layout (English / phonetic roman / বাংলা). */
+    private View emojiSearchKeyboard() {
+        LinearLayout kb = new LinearLayout(this);
+        kb.setOrientation(LinearLayout.VERTICAL);
+        if (Prefs.isBanglaDirect(layout)) {
+            kb.addView(keyRow(banglaRow(BanglaLayout.VOWELS, true), 40));
+            kb.addView(keyRow(banglaRow(BanglaLayout.ROW2, false), 40));
+            kb.addView(keyRow(banglaRow(BanglaLayout.ROW3, false), 40));
+            kb.addView(keyRow(banglaRow(BanglaLayout.ROW4, false), 40));
+            List<KeyDef> row5 = banglaRow(BanglaLayout.ROW5, false);
+            row5.add(new KeyDef("⌫", "back", null, 1f, STYLE_SPECIAL)
+                .icon(R.drawable.ic_backspace));
+            kb.addView(keyRow(row5, 40));
+        } else {
+            kb.addView(keyRow(letterRow("qwertyuiop"), 44));
+            kb.addView(keyRow(withHalfKeyInsets(letterRow("asdfghjkl")), 44));
+            List<KeyDef> row3 = new ArrayList<KeyDef>();
+            row3.add(shiftKey(1.5f));
+            for (char c : "zxcvbnm".toCharArray()) row3.add(letterKey(c));
+            row3.add(new KeyDef("⌫", "back", null, 1.5f, STYLE_SPECIAL)
+                .icon(R.drawable.ic_backspace));
+            kb.addView(keyRow(row3, 44));
+        }
         List<KeyDef> bottom = new ArrayList<KeyDef>();
-        bottom.add(new KeyDef(Prefs.returnKeyLabel(layout),
-            "abc", null, 1.35f, STYLE_SPECIAL));
-        bottom.add(new KeyDef("🌐", "globe", null, 0.95f, STYLE_SPECIAL));
-        bottom.add(new KeyDef(Prefs.LAYOUT_SPACE_LABELS[layout], "space", null, 4.1f, STYLE_SPACE));
-        bottom.add(new KeyDef("⌫", "back", null, 1.2f, STYLE_SPECIAL).icon(R.drawable.ic_backspace));
-        bottom.add(enterKey(1.35f));
-        panelView.addView(keyRow(bottom));
-        return panelView;
+        bottom.add(new KeyDef("← Emoji", "emoji_back", null, 1.5f, STYLE_SPECIAL));
+        bottom.add(new KeyDef("🌐", "globe", null, 0.9f, STYLE_SPECIAL));
+        bottom.add(new KeyDef(Prefs.LAYOUT_SPACE_LABELS[layout],
+            "space", null, 3.6f, STYLE_SPACE));
+        bottom.add(new KeyDef("⌫", "back", null, 1.1f, STYLE_SPECIAL)
+            .icon(R.drawable.ic_backspace));
+        bottom.add(new KeyDef("Done", "enter", null, 1.4f, STYLE_ACCENT));
+        kb.addView(keyRow(bottom, 44));
+        return kb;
+    }
+
+    private void exitEmojiSearch() {
+        emojiSearchActive = false;
+        rebuild();
+    }
+
+    /** Every key while emoji search is open edits ONLY the
+     *  search query — the host editor text, suggestions and
+     *  learning are never touched. */
+    private void onEmojiSearchKey(KeyDef k) {
+        String action = k.action;
+        if (action.equals("letter")) {
+            char c = k.value.charAt(0);
+            boolean shiftWasOnce = shiftState == 1;
+            if (shiftState > 0) c = Character.toUpperCase(c);
+            if (shiftWasOnce) shiftState = 0;
+            appendEmojiQuery(String.valueOf(c));
+            if (shiftWasOnce) refreshKeyLabels();
+        } else if (action.equals("bangla")) {
+            char prev = emojiQuery.isEmpty() ? 0
+                : emojiQuery.charAt(emojiQuery.length() - 1);
+            String out = BanglaLayout.isVowelKey(k.value)
+                ? BanglaLayout.vowelOutput(k.value, prev)
+                : BanglaLayout.keyOutput(k.value, prev);
+            if (out.startsWith("\b")) {
+                // Hasanta + vowel: ক্ + ই = কি inside the query.
+                emojiQuery = EmojiSearch.backspaceQuery(emojiQuery);
+                out = out.substring(1);
+            }
+            appendEmojiQuery(out);
+        } else if (action.equals("direct")
+                || action.equals("punct")) {
+            appendEmojiQuery(k.value);
+        } else if (action.equals("shift")) {
+            long now = System.currentTimeMillis();
+            if (shiftState == 1 && now - lastShiftTap < 350) shiftState = 2;
+            else if (shiftState == 2) shiftState = 0;
+            else shiftState = shiftState == 1 ? 0 : 1;
+            lastShiftTap = now;
+            refreshKeyLabels();
+        } else if (action.equals("back")) {
+            emojiQuery = EmojiSearch.backspaceQuery(emojiQuery);
+            emojiQueryLastAppend = 0;
+            refreshEmojiSearch();
+        } else if (action.equals("space")) {
+            if (!emojiQuery.isEmpty()
+                    && !emojiQuery.endsWith(" ")
+                    && emojiQuery.length() < 40) {
+                appendEmojiQuery(" ");
+            }
+        } else if (action.equals("enter")
+                || action.equals("emoji_back")
+                || action.equals("abc")) {
+            exitEmojiSearch();
+        } else if (action.equals("globe")) {
+            emojiSearchActive = false;
+            showChangeKeyboardDialog();
+            rebuild();
+        }
+        // symbols / emoji / other actions: ignored in search.
+    }
+
+    private void appendEmojiQuery(String text) {
+        if (text == null || text.isEmpty()) return;
+        if (emojiQuery.length() + text.length() > 40) return;
+        emojiQuery += text;
+        emojiQueryLastAppend = text.length();
+        refreshEmojiSearch();
     }
 
     private String currentClipText() {
@@ -2283,6 +2901,18 @@ public class LipiImeService extends InputMethodService {
         if (clip == null || clip.getItemCount() == 0) return null;
         CharSequence text = clip.getItemAt(0).coerceToText(this);
         return text == null ? null : text.toString();
+    }
+
+    /** True when the primary clip carries Lipi's self marker
+     *  (set by settings tap-to-copy, v1.2.0). */
+    private boolean currentClipMarkedSelf() {
+        if (clipboard == null || !clipboard.hasPrimaryClip()) return false;
+        ClipData clip = clipboard.getPrimaryClip();
+        if (clip == null || clip.getDescription() == null) return false;
+        android.os.PersistableBundle extras =
+            clip.getDescription().getExtras();
+        return extras != null
+            && extras.getBoolean(ClipboardPins.SELF_CLIP_EXTRA, false);
     }
 
     private View buildClipboardPanel() {
@@ -2303,7 +2933,12 @@ public class LipiImeService extends InputMethodService {
         List<String> clips = new ArrayList<String>();
         if (!privateField) {
             String current = currentClipText();
-            if (current != null && !current.isEmpty()
+            // Lipi's own settings copy never shows as a recent
+            // clip (a pinned clip still shows under Pinned).
+            boolean selfClip = ClipboardPins.isSelfClip(current,
+                currentClipMarkedSelf(), prefs.selfCopiedClipToken(),
+                prefs.selfCopiedClipAt(), System.currentTimeMillis());
+            if (current != null && !current.isEmpty() && !selfClip
                     && !pinned.contains(current)) clips.add(current);
             for (String c : sessionClips) {
                 if (!clips.contains(c) && !pinned.contains(c)) {
@@ -2322,7 +2957,25 @@ public class LipiImeService extends InputMethodService {
             }
         }
         if (!clips.isEmpty()) {
-            list.addView(panelTitle("Recent"));
+            LinearLayout recentHdr = new LinearLayout(this);
+            recentHdr.setOrientation(LinearLayout.HORIZONTAL);
+            recentHdr.setGravity(Gravity.CENTER_VERTICAL);
+            recentHdr.addView(panelTitle("Recent"),
+                new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+            TextView clearBtn = new TextView(this);
+            clearBtn.setText("Clear");
+            clearBtn.setTextSize(13);
+            clearBtn.setTextColor(theme.suggestionText);
+            clearBtn.setPadding(dp(12), dp(6), dp(12), dp(6));
+            clearBtn.setOnClickListener(new View.OnClickListener() {
+                @Override public void onClick(View v) {
+                    feedback(v);
+                    sessionClips.clear();
+                    rebuild();
+                }
+            });
+            recentHdr.addView(clearBtn);
+            list.addView(recentHdr);
             for (String clip : clips) {
                 list.addView(clipRow(clip, false));
             }
@@ -2426,12 +3079,44 @@ public class LipiImeService extends InputMethodService {
                 btn.setBackground(rounded(
                     label.equals("Select") && selectMode ? theme.accent : theme.keyBg, 10));
                 if (label.equals("Select") && selectMode) btn.setTextColor(theme.accentText);
-                btn.setOnClickListener(new View.OnClickListener() {
-                    @Override public void onClick(View v) {
-                        feedback(v);
-                        onEditAction(label);
-                    }
-                });
+                final boolean repeatable = label.equals("\u2190") || label.equals("\u2192")
+                    || label.equals("\u2191") || label.equals("\u2193")
+                    || label.equals("\u232B");
+                if (repeatable) {
+                    btn.setOnTouchListener(new View.OnTouchListener() {
+                        private Runnable repeatTask;
+                        @Override public boolean onTouch(View v, MotionEvent e) {
+                            int act = e.getActionMasked();
+                            if (act == MotionEvent.ACTION_DOWN) {
+                                feedback(v);
+                                onEditAction(label);
+                                repeatTask = new Runnable() {
+                                    @Override public void run() {
+                                        onEditAction(label);
+                                        handler.postDelayed(this, 65);
+                                    }
+                                };
+                                handler.postDelayed(repeatTask, 380);
+                                return true;
+                            } else if (act == MotionEvent.ACTION_UP
+                                    || act == MotionEvent.ACTION_CANCEL) {
+                                if (repeatTask != null) {
+                                    handler.removeCallbacks(repeatTask);
+                                    repeatTask = null;
+                                }
+                                return true;
+                            }
+                            return false;
+                        }
+                    });
+                } else {
+                    btn.setOnClickListener(new View.OnClickListener() {
+                        @Override public void onClick(View v) {
+                            feedback(v);
+                            onEditAction(label);
+                        }
+                    });
+                }
                 LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, dp(54), 1f);
                 lp.setMargins(dp(3), dp(3), dp(3), dp(3));
                 row.addView(btn, lp);
@@ -2455,10 +3140,12 @@ public class LipiImeService extends InputMethodService {
         else if (label.equals("Copy")) {
             commitComposingBest(false);
             ic.performContextMenuAction(android.R.id.copy);
+            if (selectMode) { selectMode = false; rebuild(); }
         }
         else if (label.equals("Cut")) {
             commitComposingBest(false);
             ic.performContextMenuAction(android.R.id.cut);
+            if (selectMode) { selectMode = false; rebuild(); }
         }
         else if (label.equals("Paste")) {
             commitComposingBest(false);
@@ -2485,6 +3172,7 @@ public class LipiImeService extends InputMethodService {
     }
 
     private void moveCursor(int direction) {
+        if (emojiSearchActive && panel == PANEL_EMOJI) return;
         expectedSelEnd = -2;
         lastCharKnown = false;
         commitComposingBest(false);
@@ -2517,6 +3205,10 @@ public class LipiImeService extends InputMethodService {
     }
 
     private void onKey(KeyDef k) {
+        if (emojiSearchActive && panel == PANEL_EMOJI) {
+            onEmojiSearchKey(k);
+            return;
+        }
         String action = k.action;
         if (action.equals("letter") || action.equals("bangla")
                 || action.equals("direct") || action.equals("punct")
@@ -2598,6 +3290,7 @@ public class LipiImeService extends InputMethodService {
             rebuild();
         } else if (action.equals("abc")) {
             panel = PANEL_NONE;
+            emojiSearchActive = false;
             rebuild();
         } else if (action.equals("punct")) {
             showingNext = false;
@@ -2756,13 +3449,15 @@ public class LipiImeService extends InputMethodService {
                 pendingAutoCorrected = candidate;
             }
         }
-        if (!privateField && isPhonetic() && !candidate.equals(roman)) {
+        boolean isShortcut = !privateField && !noSuggestionsField
+            && candidate.equals(TextShortcuts.find(shortcutsCache, roman));
+        if (!isShortcut && !privateField && isPhonetic() && !candidate.equals(roman)) {
             prefs.learn(roman, candidate);
             learnedCache.put(roman.toLowerCase(), candidate);
         }
         // v1.8: tapping an English suggestion learns that word
         // (never from password/email/URL fields).
-        if (!privateField && !noSuggestionsField
+        if (!isShortcut && !privateField && !noSuggestionsField
                 && layout == Prefs.LAYOUT_ENGLISH
                 && !candidate.equals(roman)) {
             prefs.learnEnglish(candidate);
@@ -2770,7 +3465,10 @@ public class LipiImeService extends InputMethodService {
         }
         composer.commit(candidate, addSpace, sink());
         lastSpaceCommit = addSpace ? System.currentTimeMillis() : 0;
-        if (addSpace && isPhonetic()) {
+        if (isShortcut) {
+            prevWord = "";
+            showingNext = false;
+        } else if (addSpace && isPhonetic()) {
             learnPair(prevWord, candidate);
             prevWord = candidate;
             refreshNextCandidates();
@@ -2826,8 +3524,11 @@ public class LipiImeService extends InputMethodService {
                 ic.commitText(". ", 1);
                 noteEdit(1, ". ");
                 lastSpaceCommit = 0;
+                prevWord = "";
+                showingNext = false;
                 maybeAutoCap();
                 refreshKeyLabels();
+                scheduleToolbarUpdate();
                 return;
             }
         }
@@ -2892,6 +3593,12 @@ public class LipiImeService extends InputMethodService {
     }
 
     private void doBackspace() {
+        if (emojiSearchActive && panel == PANEL_EMOJI) {
+            emojiQuery = EmojiSearch.backspaceQuery(emojiQuery);
+            emojiQueryLastAppend = 0;
+            refreshEmojiSearch();
+            return;
+        }
         InputConnection ic = getCurrentInputConnection();
         if (ic == null) return;
         // v1.9 selection delete: deleteSurroundingText deletes

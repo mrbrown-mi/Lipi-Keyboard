@@ -4,7 +4,7 @@ A standalone, fully offline Android keyboard for Bangla and English.
 
 ## Download
 
-**[Lipi Keyboard v1.1.1](https://github.com/mrbrown-mi/Lipi-Keyboard/releases/download/v1.1.1/LipiKeyboard.apk)**
+**[Lipi Keyboard v1.2.0](https://github.com/mrbrown-mi/Lipi-Keyboard/releases/download/v1.2.0/LipiKeyboard.apk)**
 — download `LipiKeyboard.apk` and install it
 (Android 8.0 / API 26 or newer). Then open Lipi Keyboard, enable it,
 and select it as your keyboard.
@@ -27,16 +27,25 @@ and select it as your keyboard.
   Premium, System, Dynamic Color, and premium colour themes
   (Sunset, Red, Green, Teal, Blue, Cyan, Purple, Pink, Orange,
   Slate Dark, Ocean Dark)
+- **Text shortcuts** — save your own snippets (salam →
+  আসসালামু আলাইকুম); the expansion leads the suggestions and
+  your typed word stays beside it
+- **Emoji search** — tap the search field in the emoji panel
+  and type in English, Bangla, or phonetic spelling (love,
+  ভালোবাসা, bhalobasa, flag), plus quick tags and country flags
+- **Keyboard height** (Compact / Normal / Tall), **one-handed
+  mode** (left or right), and optional **key hints** (off by
+  default)
 - **Toolbox** — tap the 4-square button beside the suggestions
-  (or use the toolbar) for emoji with country flags, clipboard
-  with pinned clips, themes, text editing, and settings
+  (or use the toolbar) for emoji, clipboard with pinned clips,
+  themes, text editing, and settings
 - **Enter key** — Search/Go/Send/Done in search boxes and chats,
   then the keyboard minimizes; newline in plain text fields
 - **Long-press symbols** — fractions, Greek/math, arrows and
   currency alternates in the number/symbol layout; English
   letters long-press for styled variants (a → à á â ä æ ã å ā),
   popup above the key
-- **Gboard-style feel** — instant touch-down typing, key popup,
+- **Fast feel** — instant touch-down typing, key popup,
   long-press top row for numbers, swipe the space bar to move the
   cursor, symbols in two pages
 - **Easy switching** — 🌐 opens Android's Change keyboard dialog;
@@ -64,7 +73,7 @@ android-36.
 
 ```sh
 ./test.sh    # unit tests
-./build.sh   # builds LipiKeyboard.apk (version 1.1.1)
+./build.sh   # builds LipiKeyboard.apk (version 1.2.0)
 ```
 
 Launcher icons ship base64-encoded in `icons-base64/` and are

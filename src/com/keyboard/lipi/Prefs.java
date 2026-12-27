@@ -254,6 +254,10 @@ public final class Prefs {
         }
         return out;
     }
+    public void removeLearnedWord(String roman) {
+        if (roman == null) return;
+        sp.edit().remove("learn_" + roman.toLowerCase()).apply();
+    }
     public void clearLearnedWords() {
         android.content.SharedPreferences.Editor ed = sp.edit();
         for (String key : sp.getAll().keySet()) {
@@ -267,6 +271,27 @@ public final class Prefs {
      *  never learned from password/email/URL fields. */
     public String learnedEnglish() {
         return sp.getString("en_learned", "");
+    }
+    public java.util.List<String> learnedEnglishList() {
+        java.util.List<String> out = new java.util.ArrayList<String>();
+        String raw = learnedEnglish();
+        if (raw == null || raw.isEmpty()) return out;
+        for (String w : raw.split(" ")) {
+            if (!w.isEmpty() && !out.contains(w)) out.add(w);
+        }
+        return out;
+    }
+    public void removeLearnedEnglish(String word) {
+        if (word == null) return;
+        String target = word.toLowerCase();
+        java.util.List<String> list = learnedEnglishList();
+        if (!list.remove(target)) return;
+        StringBuilder sb = new StringBuilder();
+        for (String e : list) {
+            if (sb.length() > 0) sb.append(' ');
+            sb.append(e);
+        }
+        sp.edit().putString("en_learned", sb.toString()).apply();
     }
     public void learnEnglish(String word) {
         if (word == null) return;
@@ -291,6 +316,59 @@ public final class Prefs {
     }
     public void clearRecentEmoji() {
         sp.edit().remove("recent_emoji").apply();
+    }
+
+    // ---- UX & customization preferences ----
+    public static final int HEIGHT_COMPACT = 0;
+    public static final int HEIGHT_NORMAL = 1;
+    public static final int HEIGHT_TALL = 2;
+    public static final String[] HEIGHT_NAMES = {"Compact", "Normal", "Tall"};
+
+    public static float heightScale(int level) {
+        if (level == HEIGHT_COMPACT) return 0.88f;
+        if (level == HEIGHT_TALL) return 1.12f;
+        return 1.0f;
+    }
+
+    public int keyboardHeight() {
+        int v = sp.getInt("kb_height", HEIGHT_NORMAL);
+        return (v >= HEIGHT_COMPACT && v <= HEIGHT_TALL) ? v : HEIGHT_NORMAL;
+    }
+    public void setKeyboardHeight(int v) {
+        sp.edit().putInt("kb_height", v).apply();
+    }
+
+    public static final int ONE_HAND_OFF = 0;
+    public static final int ONE_HAND_LEFT = 1;
+    public static final int ONE_HAND_RIGHT = 2;
+    public static final String[] ONE_HAND_NAMES = {"Off", "Left", "Right"};
+
+    public int oneHanded() {
+        int v = sp.getInt("one_handed", ONE_HAND_OFF);
+        return (v >= ONE_HAND_OFF && v <= ONE_HAND_RIGHT) ? v : ONE_HAND_OFF;
+    }
+    public void setOneHanded(int v) {
+        sp.edit().putInt("one_handed", v).apply();
+    }
+
+    /** Key hints default OFF (v1.2.0): the keyboard keeps its
+     *  familiar clean look until the user turns hints on. */
+    public static boolean defaultKeyHints() { return false; }
+    public boolean showKeyHints() {
+        return sp.getBoolean("key_hints", defaultKeyHints());
+    }
+    public void setShowKeyHints(boolean v) { sp.edit().putBoolean("key_hints", v).apply(); }
+
+    /** User-defined offline text shortcuts (snippets). */
+    public java.util.List<TextShortcuts.Entry> textShortcuts() {
+        return TextShortcuts.parse(sp.getString("text_shortcuts", ""));
+    }
+    public void setTextShortcuts(java.util.List<TextShortcuts.Entry> list) {
+        sp.edit().putString("text_shortcuts",
+            TextShortcuts.serialize(list)).apply();
+    }
+    public void clearTextShortcuts() {
+        sp.edit().remove("text_shortcuts").apply();
     }
 
     public boolean smartSuggestions() { return sp.getBoolean("smart_suggestions", true); }
@@ -323,6 +401,27 @@ public final class Prefs {
     }
     public void clearPinnedClips() {
         sp.edit().remove("pinned_clips").apply();
+    }
+
+    /** Self-copied clip guard (v1.2.0): when Lipi's own settings
+     *  tap-to-copy (recent emoji, pinned clip, source URL) puts
+     *  text on the system clipboard, only a hash token + time are
+     *  stored here so the IME never captures that copy into its
+     *  session clipboard history. The clip text itself is not
+     *  duplicated into preferences. */
+    public void markSelfCopiedClip(String token, long atMs) {
+        sp.edit().putString("self_clip_token", token)
+            .putLong("self_clip_at", atMs).apply();
+    }
+    public String selfCopiedClipToken() {
+        return sp.getString("self_clip_token", null);
+    }
+    public long selfCopiedClipAt() {
+        return sp.getLong("self_clip_at", 0L);
+    }
+    public void clearSelfCopiedClip() {
+        sp.edit().remove("self_clip_token")
+            .remove("self_clip_at").apply();
     }
 
     /** Recent emoji, most recent first, stored as a space-separated string. */

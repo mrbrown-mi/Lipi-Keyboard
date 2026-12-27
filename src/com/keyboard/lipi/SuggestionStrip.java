@@ -185,6 +185,52 @@ public final class SuggestionStrip {
     }
 
     /**
+     * Shortcut strip merge (v1.2.0): the expansion leads, but the
+     * literal/roman keep-option always keeps a visible slot in
+     * the 4-chip strip. Before, prepending the expansion to a
+     * full 4-candidate list pushed the roman keep-option (last
+     * chip) out of the strip. Order: expansion, up to two other
+     * candidates, literal last — the same place the keep-option
+     * sits without a shortcut. If the literal is already among
+     * the first candidates it is not duplicated.
+     */
+    public static List<String> prependShortcutKeepingLiteral(
+            String expansion, List<String> base, String literal) {
+        List<String> out = new ArrayList<String>();
+        if (expansion == null || expansion.isEmpty()) {
+            if (base != null) {
+                for (String s : base) {
+                    if (out.size() >= 4) break;
+                    if (s != null && !out.contains(s)) out.add(s);
+                }
+            }
+            return out;
+        }
+        out.add(expansion);
+        boolean literalIn = literal != null
+            && literal.equals(expansion);
+        if (base != null) {
+            for (String s : base) {
+                if (s == null || out.contains(s)) continue;
+                boolean isLiteral = s.equals(literal);
+                // Reserve the last slot for the literal.
+                if (!isLiteral && !literalIn && literal != null
+                        && !literal.isEmpty() && out.size() >= 3) {
+                    continue;
+                }
+                if (out.size() >= 4) break;
+                out.add(s);
+                if (isLiteral) literalIn = true;
+            }
+        }
+        if (!literalIn && literal != null && !literal.isEmpty()
+                && out.size() < 4) {
+            out.add(literal);
+        }
+        return out;
+    }
+
+    /**
      * Bengali Phonetic auto-correct (v1.6): the confident
      * near-correct word to show in the field, or null to keep the
      * literal transliteration. User report: tor/tOr typed তর with তোর

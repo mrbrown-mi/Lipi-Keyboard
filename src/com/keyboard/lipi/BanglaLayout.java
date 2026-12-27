@@ -155,12 +155,19 @@ public final class BanglaLayout {
         } else if (!isConsonant(last)) {
             return 1;
         }
-        while (i >= 2 && before.charAt(i - 1) == '্'
-                && isConsonant(before.charAt(i - 2))) {
-            delete += 2;
-            i -= 2;
-            // ড় inside a chain carries its nukta too.
-            if (i >= 1 && before.charAt(i) == '়') delete += 0;
+        while (i >= 2) {
+            if (before.charAt(i - 1) != '্') break;
+            if (isConsonant(before.charAt(i - 2))) {
+                delete += 2;
+                i -= 2;
+            } else if (i >= 3 && before.charAt(i - 2) == '়'
+                    && isConsonant(before.charAt(i - 3))) {
+                // Nukta consonant (ড়/ঢ়/য়) inside a conjunct chain.
+                delete += 3;
+                i -= 3;
+            } else {
+                break;
+            }
         }
         return delete;
     }

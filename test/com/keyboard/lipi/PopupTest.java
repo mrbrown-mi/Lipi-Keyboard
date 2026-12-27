@@ -259,13 +259,13 @@ public class PopupTest {
             && ime.contains("{\"Settings\", null}"));
         isTrue("readme has no voice claim",
             !readme.toLowerCase().contains("voice"));
-        isTrue("version 1.1.1 in app + readme",
-            main.contains("Version 1.1.1")
-            && main.contains("Lipi Keyboard v1.1.1")
+        isTrue("version 1.2.0 in app, readme download stays 1.1.1",
+            main.contains("Version 1.2.0")
+            && main.contains("Lipi Keyboard v1.2.0")
             && readme.contains("releases/download/v1.1.1/LipiKeyboard.apk")
             && readme.contains("17 themes")
-            && !main.contains("Version 1.1.0")
-            && !main.contains("Lipi Keyboard v1.1.0"));
+            && !main.contains("Version 1.1.1")
+            && !main.contains("Lipi Keyboard v1.1.1"));
         String build = read("build.sh");
         isTrue("popup is in-root overlay, no PopupWindow",
             ime.contains("PopupGeometry.fitInRoot(")
@@ -276,8 +276,8 @@ public class PopupTest {
             && ime.contains("root.setClipChildren(false)")
             && !ime.contains("new PopupWindow")
             && !ime.contains("showAtLocation(root"));
-        isTrue("versionCode 17, versionName stays 1.1.1",
-            build.contains("--version-code 17 --version-name 1.1.1"));
+        isTrue("versionCode 18, versionName 1.2.0",
+            build.contains("--version-code 18 --version-name 1.2.0"));
 
         System.out.println("Popup tests: " + passed + " passed, "
             + failed + " failed");

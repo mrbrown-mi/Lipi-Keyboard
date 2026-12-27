@@ -154,15 +154,27 @@ public final class Themes {
 
     /** Swatch colour used in the theme picker. */
     public static int swatch(int themeId) {
-        if (themeId == SYSTEM) return 0xFF9AA3B2;
-        return resolve(themeId, false).bg;
+        return swatch(themeId, false);
+    }
+
+    /** Swatch colour respecting phone dark mode for SYSTEM / DYNAMIC. */
+    public static int swatch(int themeId, boolean systemDark) {
+        if (themeId == SYSTEM) return systemDark ? 0xFF434956 : 0xFF9AA3B2;
+        return resolve(themeId, systemDark).bg;
     }
 
     /** Check-mark colour that contrasts with the swatch itself
      *  (white check on a white swatch was invisible in v1.0). */
     public static int swatchCheck(int themeId) {
+        return swatchCheck(themeId, false);
+    }
+
+    /** Contrast-checked tick colour respecting phone dark mode. */
+    public static int swatchCheck(int themeId, boolean systemDark) {
+        if (themeId == SYSTEM) return systemDark ? 0xFFFFFFFF : 0xFF17202B;
+        if (themeId == DYNAMIC) return systemDark ? 0xFFFFFFFF : 0xFF17202B;
         switch (themeId) {
-            case GOOGLE_LIGHT: case SYSTEM: case DYNAMIC:
+            case GOOGLE_LIGHT:
             case SUNSET: case CYAN: case PINK:
                 return 0xFF17202B;
             default: return 0xFFFFFFFF;

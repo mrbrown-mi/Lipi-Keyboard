@@ -43,6 +43,52 @@ public final class ClipboardPins {
         return sb.toString();
     }
 
+    // ---- Self-copied clip guard (v1.2.0) ----
+    /** ClipDescription extra key marking a clip Lipi itself set
+     *  from its settings tap-to-copy rows. */
+    public static final String SELF_CLIP_EXTRA =
+        "com.keyboard.lipi.self_clip";
+    /** Fallback token window if a phone strips clip extras. */
+    public static final long SELF_CLIP_WINDOW_MS = 10L * 60L * 1000L;
+
+    /** Stable hash token for a clip, so the guard never needs to
+     *  store a second copy of the clip text. */
+    public static String selfClipToken(String text) {
+        if (text == null) return null;
+        long h = 1125899906842597L;
+        for (int i = 0; i < text.length(); i++) {
+            h = 31L * h + text.charAt(i);
+        }
+        return text.length() + ":" + Long.toHexString(h);
+    }
+
+    /** True when this primary clip is the one Lipi's own settings
+     *  just copied: either the clip carries Lipi's self marker, or
+     *  its token matches the recent self-copy (extras stripped). */
+    public static boolean isSelfClip(String text, boolean markedSelf,
+            String selfToken, long selfAtMs, long nowMs) {
+        if (text == null || text.isEmpty()) return false;
+        if (markedSelf) return true;
+        if (selfToken == null || selfAtMs <= 0L) return false;
+        if (nowMs - selfAtMs < 0L
+                || nowMs - selfAtMs > SELF_CLIP_WINDOW_MS) return false;
+        return selfToken.equals(selfClipToken(text));
+    }
+
+    /** Whether a primary-clip change may enter session history:
+     *  never from a private field, never Lipi's own settings copy,
+     *  never empty or already listed. */
+    public static boolean shouldCaptureClip(String text,
+            boolean privateField, boolean markedSelf,
+            String selfToken, long selfAtMs, long nowMs,
+            java.util.List<String> sessionClips) {
+        if (privateField || text == null || text.isEmpty()) return false;
+        if (isSelfClip(text, markedSelf, selfToken, selfAtMs, nowMs)) {
+            return false;
+        }
+        return sessionClips == null || !sessionClips.contains(text);
+    }
+
     /** Pin (or move to front if already pinned). */
     public static List<String> pin(List<String> pins, String text) {
         List<String> out = new ArrayList<String>(pins);
